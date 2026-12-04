@@ -1,0 +1,157 @@
+/* ==========================================================================
+   KioskKit · 키오스크 관리자 화면 (로고 5번 → PIN → 설정)
+   직원이 키오스크 앞에서 서서 쓰는 화면이라 글자·버튼을 이용자 화면만큼 크게 둡니다.
+   ========================================================================== */
+/* 관리자 화면 위에 뜨는 확인창·안내는 관리자 화면보다 위로 */
+.kka ~ .kk-scrim, .kka ~ .kk-toast { z-index: 40; }
+.kka { position: absolute; inset: 0; z-index: 30; pointer-events: auto; display: flex; flex-direction: column; background: var(--kk-bg); color: var(--kk-ink); animation: kk-in var(--kk-dur) var(--kk-ease); user-select: none; }
+.kka-head { flex: none; height: 120px; display: flex; align-items: center; gap: 24px; padding: 0 36px 0 48px; background: var(--kk-ink); color: #FFFFFF; }
+.kka-head .kk-ico { width: 52px; height: 52px; }
+.kka-head h2 { margin: 0; font-size: 42px; font-weight: 800; letter-spacing: -0.03em; }
+.kka-head span { font-size: 26px; opacity: .72; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.kka-close { margin-left: auto; height: 80px; padding: 0 28px 0 20px; display: inline-flex; align-items: center; gap: 8px; border-radius: var(--kk-r-pill); background: rgb(255 255 255 / .14); color: #FFFFFF; font-size: 30px; font-weight: 700; }
+.kka-close .kk-ico { width: 40px; height: 40px; }
+.kk[data-contrast="high"] .kka-head { background: #000000; box-shadow: inset 0 -3px 0 #FFFFFF; }
+
+.kka-body { flex: 1; min-height: 0; display: grid; grid-template-columns: 280px minmax(0, 1fr); }
+.kka-nav { display: flex; flex-direction: column; gap: 8px; padding: 28px 18px; background: var(--kk-surface); border-right: 2px solid var(--kk-line); overflow-y: auto; }
+.kka-nav button { min-height: 92px; display: flex; align-items: center; gap: 16px; padding: 0 20px; border-radius: 22px; color: var(--kk-ink-2); font-size: 29px; font-weight: 700; text-align: left; }
+.kka-nav button .kk-ico { width: 40px; height: 40px; }
+.kka-nav button[aria-current="page"] { background: var(--kk-primary-soft); color: var(--kk-primary); }
+.kka-nav .kka-dot { width: 14px; height: 14px; margin-left: auto; border-radius: 999px; background: var(--kk-warn); }
+
+.kka-main { min-width: 0; overflow-y: auto; padding: 40px 44px 56px; display: flex; flex-direction: column; gap: 28px; scrollbar-width: none; }
+.kka-main::-webkit-scrollbar { display: none; }
+.kka-main h3 { margin: 0; font-size: 48px; font-weight: 800; letter-spacing: -0.03em; }
+.kka-desc { margin: -14px 0 0; font-size: 26px; line-height: 1.5; color: var(--kk-ink-2); }
+
+.kka-card { display: flex; flex-direction: column; gap: 26px; padding: 30px 32px; border-radius: 26px; background: var(--kk-surface); box-shadow: var(--kk-shadow); }
+.kk[data-contrast="high"] .kka-card { box-shadow: inset 0 0 0 3px var(--kk-line); }
+.kka-field { display: flex; flex-direction: column; gap: 12px; min-width: 0; }
+.kka-label { font-size: 28px; font-weight: 800; }
+.kka-help { font-size: 22px; line-height: 1.45; color: var(--kk-ink-3); }
+.kka-input { width: 100%; height: 84px; padding: 0 24px; border: 3px solid var(--kk-line); border-radius: 18px; background: var(--kk-surface); color: var(--kk-ink); font: inherit; font-size: 30px; -webkit-user-select: text; user-select: text; }
+.kka-input:focus { outline: none; border-color: var(--kk-primary); }
+.kka-input::placeholder { color: var(--kk-ink-3); }
+.kka-input.is-bad { border-color: var(--kk-danger); }
+.kka-row { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 16px; }
+
+.kka-seg { display: flex; flex-wrap: wrap; gap: 12px; }
+.kka-seg button { min-height: 76px; padding: 0 26px; border-radius: 18px; background: var(--kk-surface); box-shadow: inset 0 0 0 3px var(--kk-line); color: var(--kk-ink-2); font-size: 28px; font-weight: 700; }
+.kka-seg button[aria-pressed="true"] { background: var(--kk-primary); color: var(--kk-on-primary); box-shadow: none; }
+.kka-list { display: flex; flex-direction: column; gap: 10px; }
+.kka-list button { min-height: 80px; display: flex; align-items: center; gap: 18px; padding: 0 24px; border-radius: 18px; background: var(--kk-surface); box-shadow: inset 0 0 0 3px var(--kk-line); font-size: 28px; font-weight: 700; text-align: left; }
+.kka-list button[aria-pressed="true"] { box-shadow: inset 0 0 0 5px var(--kk-primary); }
+.kka-list button .kk-check { width: 46px; height: 46px; }
+
+.kka-toggle { display: flex; align-items: center; justify-content: space-between; gap: 24px; }
+.kka-switch { position: relative; flex: none; width: 120px; height: 64px; border-radius: 999px; background: var(--kk-line); transition: background 150ms; }
+.kka-switch::after { content: ""; position: absolute; top: 6px; left: 6px; width: 52px; height: 52px; border-radius: 999px; background: #FFFFFF; box-shadow: 0 2px 6px rgb(0 0 0 / .2); transition: transform 180ms var(--kk-ease); }
+.kka-switch[aria-checked="true"] { background: var(--kk-success); }
+.kka-switch[aria-checked="true"]::after { transform: translateX(56px); }
+
+.kka-test { display: flex; flex-wrap: wrap; align-items: center; gap: 18px; }
+.kka-test .kk-btn { flex: none; height: 84px; padding: 0 30px; font-size: 30px; }
+.kka-result { display: inline-flex; align-items: center; gap: 10px; font-size: 26px; font-weight: 700; color: var(--kk-ink-2); }
+.kka-result .kk-ico { width: 34px; height: 34px; }
+.kka-result.is-ok { color: var(--kk-success); }
+.kka-result.is-err { color: var(--kk-danger); }
+
+.kka-dl { margin: 0; display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 14px 28px; font-size: 27px; }
+.kka-dl dt { color: var(--kk-ink-3); }
+.kka-dl dd { margin: 0; font-weight: 700; overflow-wrap: anywhere; }
+.kka-pill { display: inline-flex; align-items: center; height: 46px; padding: 0 18px; border-radius: 12px; background: var(--kk-fill); color: var(--kk-ink-2); font-size: 23px; font-weight: 800; white-space: nowrap; }
+.kka-pill--received { background: var(--kk-primary-soft); color: var(--kk-primary); }
+.kka-pill--processing { background: color-mix(in srgb, var(--kk-warn) 14%, var(--kk-surface)); color: var(--kk-warn); }
+.kka-pill--done { background: color-mix(in srgb, var(--kk-success) 14%, var(--kk-surface)); color: var(--kk-success); }
+.kka-pill--rejected { background: color-mix(in srgb, var(--kk-danger) 13%, var(--kk-surface)); color: var(--kk-danger); }
+.kka-refund { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 10px 20px; align-items: start; }
+.kka-refund strong { font-size: 32px; font-weight: 800; }
+.kka-refund p { margin: 0; grid-column: 1 / -1; font-size: 24px; color: var(--kk-ink-2); line-height: 1.5; }
+.kka-empty { padding: 56px 24px; border-radius: 24px; background: var(--kk-fill); color: var(--kk-ink-2); font-size: 28px; text-align: center; }
+.kka-actions { display: flex; flex-wrap: wrap; gap: 16px; }
+.kka-actions .kk-btn { flex: 1 1 200px; height: 96px; font-size: 32px; }
+.kk-btn--danger { background: var(--kk-danger); color: #FFFFFF; }
+
+/* 숫자 입력칸을 누르면 아래에서 올라오는 숫자 키패드 */
+.kka-pad { flex: none; padding: 18px 40px 22px; background: var(--kk-surface); border-top: 2px solid var(--kk-line); box-shadow: 0 -14px 30px rgb(22 26 44 / .10); animation: kka-up 200ms var(--kk-ease); }
+.kka-pad[hidden] { display: none; }
+@keyframes kka-up { from { transform: translateY(40px); opacity: .4; } }
+.kka-pad__head { display: flex; align-items: center; justify-content: space-between; gap: 20px; margin-bottom: 14px; }
+.kka-pad__head strong { font-size: 30px; font-weight: 800; }
+.kka-pad__head .kk-btn { flex: none; height: 76px; padding: 0 40px; font-size: 30px; }
+.kka-pad .kk-keypad { gap: 10px; }
+.kka-input[readonly] { cursor: pointer; }
+.kka-input.is-editing { border-color: var(--kk-primary); box-shadow: 0 0 0 4px var(--kk-primary-soft); }
+.kk[data-contrast="high"] .kka-pad { box-shadow: inset 0 3px 0 var(--kk-line); }
+
+.kka-foot { flex: none; display: flex; align-items: center; gap: 20px; padding: 20px 40px 26px; background: var(--kk-surface); border-top: 2px solid var(--kk-line); }
+.kka-foot p { flex: 1; margin: 0; font-size: 26px; color: var(--kk-ink-3); }
+.kka-foot p.is-dirty { color: var(--kk-warn); font-weight: 700; }
+.kka-foot .kk-btn { flex: none; height: 96px; font-size: 34px; }
+.kka-foot .kk-btn--primary { flex: 0 0 300px; }
+
+/* 콤마 설문 편집 */
+.kka-input--area { height: auto; min-height: 200px; padding: 18px 24px; line-height: 1.5; resize: none; font-family: inherit; }
+.kka-q__head { display: flex; align-items: center; gap: 12px; }
+.kka-q__head strong { flex: 1; font-size: 32px; font-weight: 800; }
+.kka-q__head .kk-btn { flex: none; height: 68px; padding: 0 22px; font-size: 26px; }
+
+/* 입차 사진 시험 */
+.kka-input--short { width: 220px; flex: none; text-align: center; letter-spacing: .12em; }
+.kka-photos { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 18px; }
+.kka-photos figure { margin: 0; display: flex; flex-direction: column; gap: 10px; }
+.kka-photos img, .kka-photos__none { width: 100%; aspect-ratio: 16 / 10; border-radius: 16px; object-fit: cover; background: var(--kk-fill); }
+.kka-photos__none { display: grid; place-items: center; color: var(--kk-ink-3); font-size: 26px; font-weight: 700; }
+.kka-photos figcaption { font-size: 24px; font-weight: 700; color: var(--kk-ink-2); }
+
+/* 이용 제한 · 직원 QR · 주차 수동 등록 */
+.kka-inline { display: flex; align-items: center; gap: 12px; }
+.kka-inline .kka-input { flex: 1; min-width: 0; }
+.kka-inline .kka-input--short { flex: 0 0 220px; }
+.kka-inline .kk-btn { flex: none; height: 84px; padding: 0 26px; font-size: 28px; }
+.kka-vehicle img { width: 160px; height: 100px; flex: none; border-radius: 12px; object-fit: cover; }
+.kka-vehicle > span:last-child { display: flex; flex-direction: column; gap: 4px; text-align: left; }
+.kka-vehicle small { font-size: 22px; color: var(--kk-ink-3); }
+.kka-list button.kka-vehicle { min-height: 120px; padding: 10px 20px; }
+
+/* 엔지니어 설정 */
+.kka--eng .kka-head { background: #5B3A00; }
+.kka-nav__group { margin: 18px 8px 4px; font-size: 21px; font-weight: 800; color: var(--kk-ink-3); letter-spacing: .02em; }
+.kka-nav__group:first-child { margin-top: 0; }
+.kka-codelink { margin-top: 18px; align-self: center; padding: 10px 18px; color: var(--kk-ink-3); font-size: var(--kk-fs-sm); font-weight: 700; text-decoration: underline; text-underline-offset: 6px; }
+.kka-auth .kk-modal { display: flex; flex-direction: column; }
+.kka-codemodal { width: 1000px; }
+.kka-codedisp { margin: 20px 0; }
+/* 글자판 (관리자·엔지니어 설정의 글자 입력칸) */
+.kka-kbdhost .kk-kbd { gap: 8px; }
+.kk-kbd--full .kk-kbd__key { height: 76px; font-size: 34px; }
+.kk-kbd--full .kk-kbd__key--fn { height: 76px; font-size: 24px; }
+.kk-kbd__key--space { flex: 1 1 auto; color: var(--kk-ink-2); font-size: 26px; }
+.kka-input[data-kbd] { cursor: text; }
+
+/* 엔지니어 도구 */
+.kke-row { display: grid; grid-template-columns: minmax(0, 1fr) auto auto; align-items: center; gap: 16px; padding: 6px 0; border-bottom: 2px solid var(--kk-line); }
+.kke-row:last-child { border-bottom: 0; }
+.kke-row__main { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+.kke-row__main strong { font-size: 28px; }
+.kke-row .kk-btn { height: 68px; padding: 0 24px; font-size: 26px; }
+.kke-log { margin: 0; max-height: 900px; overflow: auto; padding: 18px 20px; border-radius: 16px; background: #14161F; color: #D7DCE8; font: 20px/1.5 Consolas, 'D2Coding', monospace; white-space: pre-wrap; word-break: break-all; }
+.kke-log--short { max-height: 420px; }
+.kke-overlay { position: absolute; inset: 0; z-index: 60; display: flex; flex-direction: column; background: var(--kk-bg); }
+.kke-overlay__bar { flex: none; display: flex; align-items: center; gap: 20px; padding: 16px 24px; background: var(--kk-ink); color: #fff; font-size: 26px; }
+.kke-overlay__bar span { flex: 1; }
+.kke-overlay__bar .kk-btn { height: 72px; padding: 0 30px; }
+.kke-touch__grid { flex: 1; display: grid; gap: 4px; padding: 4px; touch-action: none; }
+.kke-touch__cell { border-radius: 8px; background: var(--kk-fill); }
+.kke-touch__cell.is-on { background: var(--kk-success); }
+.kke-color { cursor: pointer; }
+.kke-color__tag { position: absolute; left: 50%; bottom: 40px; transform: translateX(-50%); padding: 14px 24px; border-radius: 14px; background: rgb(0 0 0 / .6); color: #fff; font-size: 24px; white-space: nowrap; }
+/* 엔지니어 코드 입력 창: 글자판이 들어가도록 넓게 · 엔지니어 메뉴는 이름이 길어 칸을 넓힘 */
+.kk-scrim .kk-modal.kka-codemodal { width: 1000px; max-width: calc(100% - 40px); }
+.kka--eng .kka-body { grid-template-columns: 340px minmax(0, 1fr); }
+.kka--eng .kka-nav button { min-height: 76px; font-size: 26px; gap: 12px; padding: 0 16px; }
+.kka--eng .kka-nav button .kk-ico { width: 34px; height: 34px; flex: none; }
+.kka-codemodal { padding-inline: 40px; }
+.kka-codemodal .kk-kbd__key { flex-basis: 80px; }
+.kka-codemodal .kk-kbd__key--fn { flex-basis: 120px; }

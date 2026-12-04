@@ -1,0 +1,40 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, user-scalable=no">
+<title>시립마포청소년센터 키오스크</title>
+<!-- 키오스크 실기기용 페이지: 설명 패널 없이 화면만 꽉 채움. 윈도우 앱(WebView2)이 이 파일을 엽니다. -->
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Noto+Sans+KR:wght@400;500;700;800;900&display=swap">
+<link rel="stylesheet" href="kit/tokens.css">
+<link rel="stylesheet" href="kit/components.css">
+<link rel="stylesheet" href="kit/admin.css">
+<style>
+  html, body { margin: 0; height: 100%; overflow: hidden; background: #000000; }
+  body { display: flex; align-items: center; justify-content: center; touch-action: manipulation; -webkit-user-select: none; user-select: none; }
+</style>
+</head>
+<body>
+<div id="frame"><div id="kiosk"></div></div>
+
+<script src="kit/icons.js"></script>
+<script src="kit/kiosk-core.js"></script>
+<script src="kit/kiosk-steps.js"></script>
+<script src="kit/kiosk-keyboard.js"></script>
+<script src="kit/native-bridge.js"></script>
+<script src="kit/kiosk-admin.js"></script>
+<script src="kit/kiosk-engineer.js"></script>
+<script src="kit/kiosk-runtime.js"></script>
+<script src="config/mock-adapter.js"></script>
+<script src="config/floor-guide.js"></script>
+<script src="config/youth-center.js"></script>
+<script>
+  document.addEventListener('contextmenu', (e) => e.preventDefault());
+  KioskRuntime.boot(window.YOUTH_CENTER, {
+    el: '#kiosk',
+    frame: document.getElementById('frame'),
+    fit: { measure: () => window.innerWidth, maxHeight: () => window.innerHeight, maxScale: 4 },
+  }).then((kiosk) => { window.kiosk = kiosk; });
+</script>
+</body>
+</html>

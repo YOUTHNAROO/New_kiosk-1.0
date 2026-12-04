@@ -1,0 +1,17 @@
+# OS files
+.DS_Store
+Thumbs.db
+
+# .NET / Visual Studio build outputs & runtime data
+**/bin/
+**/obj/
+**/dist/
+server/data/
+*.user
+.vs/
+
+# Legacy program containing member PII & API keys (do not commit)
+기존프로그램/
+
+# Engineer plaintext QR codes (excluded by default for security)
+엔지니어/

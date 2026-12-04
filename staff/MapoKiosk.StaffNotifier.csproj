@@ -1,0 +1,32 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!-- 시립마포청소년센터 직원 호출 알림 — 안내데스크·사무실 PC의 알림 영역(트레이)에서 도는 앱 (.NET 10) -->
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net10.0-windows</TargetFramework>
+    <UseWindowsForms>true</UseWindowsForms>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <AssemblyName>MapoKioskStaff</AssemblyName>
+    <RootNamespace>MapoKiosk.StaffNotifier</RootNamespace>
+    <Version>0.1.0</Version>
+    <Product>시립마포청소년센터 직원 호출 알림</Product>
+    <!-- 윈도우 알림(토스트) 머리글에 이 이름이 보여요 -->
+    <AssemblyTitle>마포청소년센터 직원 호출 알림</AssemblyTitle>
+    <Company>시립마포청소년센터</Company>
+    <ApplicationHighDpiMode>PerMonitorV2</ApplicationHighDpiMode>
+    <SatelliteResourceLanguages>ko</SatelliteResourceLanguages>
+  </PropertyGroup>
+
+  <!-- 배포(publish)는 build.ps1 이 실행 파일 하나(self-contained)로 묶어요 -->
+  <PropertyGroup Condition="'$(Configuration)' == 'Release'">
+    <EnableCompressionInSingleFile>true</EnableCompressionInSingleFile>
+    <DebugType>none</DebugType>
+  </PropertyGroup>
+
+  <!-- 설정 파일은 실행 파일 안에 넣지 않고 옆에 둬요 (메모장으로 고칠 수 있게) -->
+  <ItemGroup>
+    <None Include="appsettings.json" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" ExcludeFromSingleFile="true" />
+  </ItemGroup>
+
+</Project>

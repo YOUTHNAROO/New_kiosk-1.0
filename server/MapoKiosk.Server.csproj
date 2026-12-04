@@ -1,0 +1,52 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!-- 시립마포청소년센터 키오스크 관리 서버 — ASP.NET Core 최소 API (.NET 10)
+       wwwroot·seed·appsettings.json을 실행 파일 옆에 그대로 두려고 Web SDK 대신 기본 SDK + ASP.NET 프레임워크 참조를 씁니다. -->
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net10.0</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <AssemblyName>MapoKiosk.Server</AssemblyName>
+    <RootNamespace>MapoKiosk.Server</RootNamespace>
+    <Version>0.1.0</Version>
+    <Product>시립마포청소년센터 키오스크 관리 서버</Product>
+    <SatelliteResourceLanguages>ko</SatelliteResourceLanguages>
+    <DefaultItemExcludes>$(DefaultItemExcludes);dist\**;data\**</DefaultItemExcludes>
+  </PropertyGroup>
+
+  <!-- 배포(publish): 서버 PC에 .NET을 따로 깔지 않아도 되도록 실행 파일 하나에 묶음 -->
+  <PropertyGroup Condition="'$(Configuration)' == 'Release'">
+    <IncludeNativeLibrariesForSelfExtract>true</IncludeNativeLibrariesForSelfExtract>
+    <EnableCompressionInSingleFile>true</EnableCompressionInSingleFile>
+    <DebugType>none</DebugType>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <FrameworkReference Include="Microsoft.AspNetCore.App" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <Using Include="Microsoft.AspNetCore.Builder" />
+    <Using Include="Microsoft.AspNetCore.Hosting" />
+    <Using Include="Microsoft.AspNetCore.Http" />
+    <Using Include="Microsoft.AspNetCore.Routing" />
+    <Using Include="Microsoft.Extensions.Configuration" />
+    <Using Include="Microsoft.Extensions.DependencyInjection" />
+    <Using Include="Microsoft.Extensions.Hosting" />
+    <Using Include="Microsoft.Extensions.Logging" />
+    <Using Include="System.Text.Json" />
+    <Using Include="System.Text.Json.Nodes" />
+  </ItemGroup>
+
+  <!-- 실행 파일 옆에 둘 파일: 설정, 관리 웹, 센터 로고, 처음 실행 때 넣을 기본 광고 -->
+  <ItemGroup>
+    <None Update="appsettings.json" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" ExcludeFromSingleFile="true" />
+    <None Update="wwwroot\**\*" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" ExcludeFromSingleFile="true" />
+    <!-- 구글 스프레드시트용 Apps Script: 관리 웹이 /google-sheets/Code.gs 로 읽어서 보여 줌 -->
+    <None Update="google-sheets\Code.gs" Link="wwwroot\google-sheets\Code.gs" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" ExcludeFromSingleFile="true" />
+    <None Include="..\assets\mapo-logo.png" Link="wwwroot\mapo-logo.png" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" ExcludeFromSingleFile="true" />
+    <None Include="..\assets\ad-enroll.jpg;..\assets\ad-iaa.jpg;..\assets\ad-seobuk.jpg" Link="seed\%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" ExcludeFromSingleFile="true" />
+  </ItemGroup>
+
+</Project>

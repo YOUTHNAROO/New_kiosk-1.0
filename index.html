@@ -1,0 +1,266 @@
+<meta charset="utf-8">
+<title>청소년센터 키오스크</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Noto+Sans+KR:wght@400;500;700;800;900&family=IBM+Plex+Mono:wght@400;500&display=swap">
+<link rel="stylesheet" href="kit/tokens.css">
+<link rel="stylesheet" href="kit/components.css">
+<link rel="stylesheet" href="kit/admin.css">
+<style>
+/* 페이지 바깥(문서·패널) 토큰. 키오스크 화면은 kit/tokens.css 의 .kk 토큰을 씁니다.
+   레이아웃: 왼쪽 실물 비율 키오스크 + 오른쪽 조작 패널, 좁은 화면에서는 위아래로 쌓기 */
+:root {
+  --bg: #ECEEF4; --fg: #161A2C; --muted: #5C6279; --panel: #FFFFFF; --line: #DADEE8;
+  --accent: #2F55E4; --accent-soft: #E4E9FD; --code-bg: #F3F4F9; --stage: #DFE3EC;
+  --font: "Noto Sans KR", "Apple SD Gothic Neo", "Malgun Gothic", system-ui, sans-serif;
+  --mono: "IBM Plex Mono", ui-monospace, Consolas, monospace;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) { --bg: #0F1118; --fg: #E6E8F0; --muted: #9AA0B6; --panel: #181B25; --line: #2B2F3E; --accent: #8EA4FF; --accent-soft: #222A48; --code-bg: #12141C; --stage: #151823; color-scheme: dark; }
+}
+:root[data-theme="dark"] { --bg: #0F1118; --fg: #E6E8F0; --muted: #9AA0B6; --panel: #181B25; --line: #2B2F3E; --accent: #8EA4FF; --accent-soft: #222A48; --code-bg: #12141C; --stage: #151823; color-scheme: dark; }
+
+html, body { min-height: 100%; }
+body { background: var(--bg); color: var(--fg); font-family: var(--font); font-size: 15px; line-height: 1.6; letter-spacing: -0.005em; }
+.wrap { max-width: 1280px; margin: 0 auto; padding-left: max(16px, env(safe-area-inset-left, 0px)); padding-right: max(16px, env(safe-area-inset-right, 0px)); }
+a { color: var(--accent); }
+:focus-visible { outline: 3px solid var(--accent); outline-offset: 2px; }
+
+.top { border-bottom: 1px solid var(--line); background: var(--panel); }
+.top .wrap { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px 24px; padding-block: 14px; }
+.top__brand { display: flex; align-items: center; gap: 12px; min-width: 0; }
+/* 로고는 원본 비율 그대로(높이만 지정). 투명 PNG라 어두운 테마에서도 보이게 흰 바탕 위에 */
+.top__logo { display: block; flex: none; height: 30px; width: auto; max-width: 46vw; padding: 6px 10px; border-radius: 10px; background: #FFFFFF; box-shadow: 0 0 0 1px var(--line); box-sizing: content-box; }
+.top__brand strong { display: block; font-size: 17px; font-weight: 800; letter-spacing: -0.02em; line-height: 1.3; }
+.top__brand span { display: block; font-size: 12.5px; color: var(--muted); }
+.tabs { display: flex; gap: 4px; padding: 4px; border-radius: 12px; background: var(--bg); overflow-x: auto; }
+.tabs a { padding: 7px 14px; border-radius: 9px; color: var(--muted); font-weight: 700; font-size: 14px; text-decoration: none; white-space: nowrap; }
+.tabs a[aria-current="page"] { background: var(--panel); color: var(--fg); box-shadow: 0 1px 3px rgb(0 0 0 / .08); }
+
+main .wrap { padding-block: 24px 64px; }
+
+/* ---- 프로토타입 ---- */
+.proto { display: grid; grid-template-columns: minmax(0, 1fr) 340px; gap: 24px; align-items: start; }
+.stage { min-width: 0; display: flex; flex-direction: column; align-items: center; gap: 12px; padding: 24px 16px; border-radius: 20px; background: var(--stage); }
+.device { padding: 12px; border-radius: 28px; background: #1B1E2A; box-shadow: 0 30px 60px -24px rgb(16 20 40 / .45), inset 0 0 0 1px rgb(255 255 255 / .06); }
+.screen { overflow: hidden; border-radius: 14px; background: #000000; }
+.stage__cap { font-size: 12.5px; color: var(--muted); font-variant-numeric: tabular-nums; }
+.panel { display: flex; flex-direction: column; gap: 14px; min-width: 0; }
+.box { padding: 16px 18px; border-radius: 16px; background: var(--panel); border: 1px solid var(--line); }
+.box h3 { margin: 0 0 10px; font-size: 13px; font-weight: 800; color: var(--muted); letter-spacing: .02em; }
+.box p, .box li { font-size: 13.5px; color: var(--muted); }
+.box p { margin: 0; }
+.box ul { margin: 0; padding-left: 1.1em; }
+.box code { font-family: var(--mono); font-size: 12.5px; color: var(--fg); background: var(--code-bg); padding: 1px 5px; border-radius: 5px; }
+.jump { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
+.btn { appearance: none; border: 1px solid var(--line); background: var(--panel); color: var(--fg); font: inherit; font-size: 13.5px; font-weight: 700; padding: 8px 10px; border-radius: 10px; cursor: pointer; text-align: left; }
+.btn:hover { border-color: var(--accent); }
+.btn--wide { grid-column: 1 / -1; }
+.btn--accent { background: var(--accent); border-color: var(--accent); color: var(--panel); }
+.row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.swatch { width: 32px; height: 32px; border-radius: 10px; border: 2px solid var(--panel); box-shadow: 0 0 0 1px var(--line); cursor: pointer; padding: 0; }
+.swatch[aria-pressed="true"] { box-shadow: 0 0 0 2px var(--fg); }
+input[type="color"] { width: 40px; height: 34px; padding: 0 2px; border: 1px solid var(--line); border-radius: 10px; background: var(--panel); cursor: pointer; }
+.toggle { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 6px 0; font-size: 14px; font-weight: 600; cursor: pointer; }
+.toggle input { width: 18px; height: 18px; accent-color: var(--accent); }
+.file { display: block; margin: 10px 0 8px; font-size: 13px; color: var(--muted); max-width: 100%; }
+.log { margin: 0; padding: 0; list-style: none; max-height: 220px; overflow-y: auto; font-family: var(--mono); font-size: 12px; line-height: 1.55; }
+.log li { display: flex; gap: 8px; padding: 3px 0; border-bottom: 1px dashed var(--line); color: var(--fg) !important; font-size: 12px !important; }
+.log time { color: var(--muted); flex: none; }
+.log b { color: var(--accent); font-weight: 500; flex: none; }
+.log span { min-width: 0; overflow-wrap: anywhere; color: var(--muted); }
+
+/* ---- 문서 화면 공통 ---- */
+.doc { max-width: 980px; margin: 0 auto; }
+.doc h1 { margin: 8px 0 6px; font-size: clamp(26px, 4vw, 34px); font-weight: 900; letter-spacing: -0.035em; line-height: 1.25; text-wrap: balance; }
+.doc .lead { margin: 0 0 28px; max-width: 64ch; color: var(--muted); font-size: 16px; }
+.doc h2 { margin: 44px 0 12px; font-size: 21px; font-weight: 800; letter-spacing: -0.025em; }
+.doc h3 { margin: 24px 0 8px; font-size: 16px; font-weight: 800; }
+.doc p, .doc li { max-width: 72ch; }
+.doc .eyebrow { font-size: 12.5px; font-weight: 800; color: var(--accent); letter-spacing: .04em; }
+.tbl { overflow-x: auto; border: 1px solid var(--line); border-radius: 14px; background: var(--panel); }
+.tbl table { width: 100%; border-collapse: collapse; font-size: 14px; min-width: 640px; }
+.tbl th, .tbl td { padding: 10px 14px; border-bottom: 1px solid var(--line); text-align: left; vertical-align: top; }
+.tbl th { font-size: 12.5px; color: var(--muted); font-weight: 800; background: var(--code-bg); }
+.tbl tr:last-child td { border-bottom: 0; }
+.tbl code, .doc p code, .doc li code { font-family: var(--mono); font-size: 12.5px; background: var(--code-bg); padding: 1px 5px; border-radius: 5px; }
+pre.code { margin: 12px 0; padding: 16px 18px; overflow-x: auto; border-radius: 14px; background: var(--code-bg); border: 1px solid var(--line); font-family: var(--mono); font-size: 12.8px; line-height: 1.65; }
+.flow { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.flow span { padding: 4px 10px; border-radius: 999px; background: var(--panel); border: 1px solid var(--line); font-size: 13px; font-weight: 700; white-space: nowrap; }
+.flow i { font-style: normal; color: var(--muted); }
+.flow span.end { background: var(--accent-soft); border-color: transparent; color: var(--accent); }
+.cols { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 14px; }
+.card { padding: 18px; border-radius: 16px; background: var(--panel); border: 1px solid var(--line); min-width: 0; }
+.card h3 { margin-top: 0; }
+.card p { margin: 0; font-size: 14px; color: var(--muted); }
+
+@media (max-width: 980px) {
+  .proto { grid-template-columns: minmax(0, 1fr); }
+}
+@media (prefers-reduced-motion: reduce) { * { scroll-behavior: auto !important; } }
+</style>
+
+<header class="top">
+  <div class="wrap">
+    <div class="top__brand">
+      <img class="top__logo" src="assets/mapo-logo.png" alt="시립마포청소년센터">
+      <div><strong>로비 키오스크</strong><span>KioskKit v0.2 · 1080×1920 세로형</span></div>
+    </div>
+    <nav class="tabs" aria-label="보기 전환">
+      <a href="#plan" data-view="plan">기획</a>
+      <a href="#prototype" data-view="prototype">프로토타입</a>
+      <a href="#kit" data-view="kit">디자인 킷</a>
+      <a href="#api" data-view="api">API</a>
+    </nav>
+  </div>
+</header>
+
+<main>
+  <div class="wrap">
+    <section id="view-prototype" data-view-panel="prototype">
+      <div class="proto">
+        <div class="stage" id="stage">
+          <div class="device"><div class="screen" id="screen"><div id="kiosk"></div></div></div>
+          <div class="stage__cap" id="scaleCap">1080 × 1920</div>
+        </div>
+        <aside class="panel" aria-label="시연 패널">
+          <div class="box">
+            <h3>화면 바로가기</h3>
+            <div class="jump" id="jump"></div>
+          </div>
+          <div class="box">
+            <h3>시연 팁</h3>
+            <ul>
+              <li>휴대폰 번호는 아무 8자리나 누르면 예시 회원으로 들어가요. 콤마의 간편비밀번호는 <code>123456</code></li>
+              <li>콤마·활동실: 활동단 회원증(시연, 활동단 2곳) → 소속 고르기 → 활동실 대여·콤마 이용 / 콤마 모바일패스 → 설문만 / 휴대폰 → 번호 확인 → 간편비밀번호 → 내 정보</li>
+              <li>끝자리 <code>0000</code> → 콤마에서는 처음 온 번호(회원가입 → 모바일패스 → 간편비밀번호 만들기), 다른 메뉴에서는 없는 회원. 생년월일이 만 15세 미만이면 보호자 번호도 받아요. 만 24세가 넘으면(나이 '25세 이상' 또는 생년월일) 가입하지 않아요</li>
+              <li>끝자리 <code>2525</code> → 만 24세가 넘은 기존 회원(간편비밀번호 123456). 비밀번호를 확인한 뒤 콤마 입장을 막아요</li>
+              <li>끝자리 <code>3333</code> → 한 번호에 회원 두 명. 이름을 골라서 확인해요 (재수강·환불)</li>
+              <li>재수강·환불의 <b>회원번호</b> 탭: <code>20240318</code>(김하늘) · <code>20251107</code>(이서준)</li>
+              <li>끝자리 <code>1111</code> → 오늘 콤마 방명록을 이미 쓴 회원 / '만료된 회원증 (시연)' → 안내데스크 문의 안내</li>
+              <li>주차: 회원증(입차 기록 있음) → 바로 등록 + 입차 사진 / 회원증(입차 기록 없음) → 뒤 4자리 직접 입력. 차량번호 <code>0000</code> → 입차 기록 없음</li>
+              <li>센터 로고를 3초 안에 5번 → 시연 PIN <code>0000</code> 또는 '직원 QR' → 관리자 설정 / '엔지니어 QR' → 엔지니어 설정 (점검·업데이트·파일·로그·전원)</li>
+              <li>직원 QR(시연): 주차에서 차량 직접 등록, 콤마·활동실에서 이용 막기·풀기 (막으면 처음 화면 콤마 칸에 사유 표시)</li>
+              <li>광고를 누르면 연결된 메뉴로 이동해요.</li>
+            </ul>
+          </div>
+          <div class="box">
+            <h3>상단 광고 바꿔 보기</h3>
+            <p>사진·영상 파일을 고르면 광고 자리에 바로 띄워요. 파일은 이 브라우저 안에서만 쓰여요. 권장 크기 1080×490(홈페이지 배너 규격). 다른 크기도 비율을 바꾸지 않고 보여 줘요.</p>
+            <input class="file" id="adFile" type="file" accept="image/*,video/*" multiple>
+            <button class="btn" id="adReset" type="button">기본 광고로 되돌리기</button>
+          </div>
+          <div class="box">
+            <h3>브랜드 색</h3>
+            <div class="row" id="swatches"></div>
+          </div>
+          <div class="box">
+            <h3>접근성 모드</h3>
+            <label class="toggle" for="tText">큰 글씨 <input id="tText" type="checkbox"></label>
+            <label class="toggle" for="tLow">낮은 화면 (휠체어·어린이) <input id="tLow" type="checkbox"></label>
+            <label class="toggle" for="tContrast">고대비 <input id="tContrast" type="checkbox"></label>
+            <label class="toggle" for="tIdle">90초 무입력 시 자동 복귀 <input id="tIdle" type="checkbox" checked></label>
+          </div>
+          <div class="box">
+            <h3>API 이벤트 로그</h3>
+            <ol class="log" id="log" reversed></ol>
+          </div>
+        </aside>
+      </div>
+    </section>
+    <section id="view-plan" class="doc" data-view-panel="plan" hidden></section>
+    <section id="view-kit" class="doc" data-view-panel="kit" hidden></section>
+    <section id="view-api" class="doc" data-view-panel="api" hidden></section>
+  </div>
+</main>
+
+<script src="kit/icons.js"></script>
+<script src="kit/kiosk-core.js"></script>
+<script src="kit/kiosk-steps.js"></script>
+<script src="kit/kiosk-keyboard.js"></script>
+<script src="kit/native-bridge.js"></script>
+<script src="kit/kiosk-admin.js"></script>
+<script src="kit/kiosk-engineer.js"></script>
+<script src="kit/kiosk-runtime.js"></script>
+<script src="config/mock-adapter.js"></script>
+<script src="config/floor-guide.js"></script>
+<script src="config/youth-center.js"></script>
+<script src="docs/plan.js"></script>
+<script src="docs/kit.js"></script>
+<script src="docs/api.js"></script>
+<script>
+(async function () {
+  'use strict';
+  const cfg = window.YOUTH_CENTER;
+  const $ = (id) => document.getElementById(id);
+  const stage = $('stage');
+  const fitOpts = { measure: () => stage.clientWidth - 32 - 24, maxHeight: () => Math.max(520, window.innerHeight - 150) };
+  const kiosk = await KioskRuntime.boot(cfg, { el: '#kiosk' });
+  window.kiosk = kiosk; // 콘솔에서 kiosk.open('parking') 처럼 시험해 볼 수 있어요
+
+  /* 화면 맞춤 */
+  const fit = KioskKit.fitTo(kiosk, $('screen'), fitOpts);
+  new ResizeObserver(() => { $('scaleCap').textContent = `1080 × 1920 · 실제 크기의 ${Math.round(($('screen').clientWidth / 1080) * 100)}%`; }).observe($('screen'));
+
+  /* 바로가기 */
+  const jump = $('jump');
+  const mk = (label, fn, cls) => { const b = document.createElement('button'); b.type = 'button'; b.className = 'btn' + (cls ? ' ' + cls : ''); b.textContent = label; b.onclick = fn; return b; };
+  jump.append(mk('홈 (대기 화면)', () => kiosk.home(), 'btn--wide btn--accent'));
+  cfg.services.forEach((s) => jump.append(mk(s.label, () => kiosk.open(s.id))));
+
+  /* 광고 교체 */
+  $('adFile').addEventListener('change', (e) => {
+    const files = [...e.target.files];
+    if (!files.length) return;
+    kiosk.setAds(files.map((f) => ({ type: f.type.startsWith('video') ? 'video' : 'image', src: URL.createObjectURL(f), alt: f.name, duration: 7 })));
+    kiosk.home();
+  });
+  $('adReset').addEventListener('click', () => { $('adFile').value = ''; kiosk.setAds(cfg.ads); kiosk.home(); });
+
+  /* 브랜드 색 */
+  const colors = [['#2F55E4', '블루'], ['#E8473B', '코랄'], ['#0E9F74', '그린'], ['#7B5CF5', '바이올렛']];
+  const sw = $('swatches');
+  const pickColor = (c) => { kiosk.setTheme({ primary: c }); sw.querySelectorAll('.swatch').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.c === c))); };
+  colors.forEach(([c, n]) => { const b = document.createElement('button'); b.type = 'button'; b.className = 'swatch'; b.style.background = c; b.dataset.c = c; b.title = n; b.setAttribute('aria-label', n); b.onclick = () => pickColor(c); sw.append(b); });
+  const ci = document.createElement('input'); ci.type = 'color'; ci.id = 'brandColor'; ci.value = '#2F55E4'; ci.setAttribute('aria-label', '직접 고르기'); ci.oninput = () => pickColor(ci.value); sw.append(ci);
+  pickColor('#2F55E4');
+
+  /* 접근성 */
+  const map = { tText: ['text', 'large', 'normal'], tLow: ['low', 'on', 'off'], tContrast: ['contrast', 'high', 'normal'] };
+  Object.entries(map).forEach(([id, [name, on, off]]) => $(id).addEventListener('change', (e) => kiosk.setPref(name, e.target.checked ? on : off)));
+  $('tIdle').addEventListener('change', (e) => kiosk.setPref('idle', e.target.checked));
+  kiosk.on('pref', ({ name, value }) => { const id = Object.keys(map).find((k) => map[k][0] === name); if (id) $(id).checked = value === map[id][1]; });
+
+  /* 이벤트 로그 */
+  const log = $('log');
+  const brief = (e) => ({
+    screen: [e.screen, e.service, e.step].filter(Boolean).join(' · '),
+    open: e.service, step: `${e.service} · ${e.step}`, change: `${e.field}`,
+    complete: e.service, cancel: e.service, timeout: e.service || '', error: e.message,
+    pref: `${e.name} = ${e.value}`, adclick: `→ ${e.action}`, ads: `${e.count}개`, staff: '호출', theme: e.primary || '',
+  }[e.type] || '');
+  kiosk.on('*', (e) => {
+    const li = document.createElement('li');
+    const t = new Date();
+    li.innerHTML = `<time>${String(t.getHours()).padStart(2, '0')}:${String(t.getMinutes()).padStart(2, '0')}:${String(t.getSeconds()).padStart(2, '0')}</time><b></b><span></span>`;
+    li.querySelector('b').textContent = e.type;
+    li.querySelector('span').textContent = brief(e);
+    log.prepend(li);
+    while (log.children.length > 40) log.lastChild.remove();
+  });
+
+  /* 보기 전환 (#plan · #prototype · #kit · #api) */
+  const rendered = {};
+  const show = () => {
+    const v = (location.hash || '#prototype').slice(1);
+    const name = ['plan', 'prototype', 'kit', 'api'].includes(v) ? v : 'prototype';
+    document.querySelectorAll('[data-view-panel]').forEach((p) => { p.hidden = p.dataset.viewPanel !== name; });
+    document.querySelectorAll('.tabs a').forEach((a) => a.setAttribute('aria-current', a.dataset.view === name ? 'page' : 'false'));
+    if (name !== 'prototype' && !rendered[name] && window.KioskDocs && window.KioskDocs[name]) { window.KioskDocs[name]($('view-' + name), { kiosk, cfg }); rendered[name] = true; }
+    if (name === 'prototype') fit.refresh();
+  };
+  window.addEventListener('hashchange', show);
+  show();
+})();
+</script>

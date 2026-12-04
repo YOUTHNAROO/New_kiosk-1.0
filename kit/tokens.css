@@ -1,0 +1,97 @@
+/* ==========================================================================
+   KioskKit · Design Tokens
+   기준 캔버스: 세로형 1080 × 1920 (32"~43" FHD 스탠드형 키오스크)
+   모든 값은 캔버스 px 기준. 화면 크기가 달라도 KioskKit.fitTo()가 통째로 스케일합니다.
+   ========================================================================== */
+.kk {
+  /* ---- Brand ---------------------------------------------------------- */
+  --kk-primary: var(--kk-brand, #2F55E4);           /* setTheme({primary}) 로 교체 */
+  --kk-on-primary: #FFFFFF;
+  --kk-primary-soft: color-mix(in srgb, var(--kk-primary) 11%, #FFFFFF);
+  --kk-primary-strong: color-mix(in srgb, var(--kk-primary) 80%, #000000);
+  --kk-accent: #FFB627;                              /* 포커스 링, 강조 */
+
+  /* ---- Neutrals (브랜드 블루 쪽으로 살짝 기운 회색) ------------------- */
+  --kk-ink: #161A2C;        /* 제목, 본문 */
+  --kk-ink-2: #474D66;      /* 보조 텍스트 */
+  --kk-ink-3: #868CA3;      /* 캡션, 비활성 */
+  --kk-line: #E2E5EF;       /* 구분선, 테두리 */
+  --kk-fill: #EEF0F6;       /* 보조 버튼, 키패드 기능키 */
+  --kk-bg: #F5F6FA;         /* 화면 배경 */
+  --kk-surface: #FFFFFF;    /* 카드 */
+
+  /* ---- Semantic ------------------------------------------------------- */
+  --kk-success: #0E9F74;
+  --kk-warn: #D97A00;
+  --kk-danger: #E0424A;
+
+  /* ---- Service hues (메뉴 일러스트 색) -------------------------------- */
+  --kk-hue-1: #FF6A47;   /* coral  */
+  --kk-hue-2: #2F55E4;   /* blue   */
+  --kk-hue-3: #12B3A0;   /* teal   */
+  --kk-hue-4: #F5A70F;   /* amber  */
+  --kk-hue-5: #7B5CF5;   /* violet */
+  --kk-hue-6: #F2558A;   /* pink   */
+  --kk-hue-7: #0B94C7;   /* sky    */
+
+  /* ---- Type ------------------------------------------------------------ */
+  --kk-font: "Noto Sans KR", "Apple SD Gothic Neo", "Malgun Gothic", system-ui, sans-serif;
+  --kk-fs-display: 72px;   /* 홈 질문 */
+  --kk-fs-h1: 60px;        /* 단계 제목 */
+  --kk-fs-h2: 52px;        /* 모달 제목 */
+  --kk-fs-tile: 50px;      /* 메뉴 타일 */
+  --kk-fs-lg: 40px;        /* 버튼, 옵션 제목 */
+  --kk-fs-body: 34px;      /* 본문 */
+  --kk-fs-sm: 28px;        /* 설명 */
+  --kk-fs-xs: 24px;        /* 캡션, 라벨 */
+
+  /* ---- Spacing (8 배수) ----------------------------------------------- */
+  --kk-s1: 8px;  --kk-s2: 16px; --kk-s3: 24px; --kk-s4: 32px;
+  --kk-s5: 48px; --kk-s6: 64px; --kk-s7: 96px;
+
+  /* ---- Shape & depth -------------------------------------------------- */
+  --kk-r-sm: 20px;
+  --kk-r: 32px;
+  --kk-r-lg: 44px;
+  --kk-r-pill: 999px;
+  --kk-shadow: 0 2px 4px rgb(22 26 44 / .04), 0 10px 30px rgb(22 26 44 / .07);
+  --kk-shadow-press: 0 1px 2px rgb(22 26 44 / .10);
+
+  /* ---- Layout --------------------------------------------------------- */
+  --kk-w: 1080px;
+  --kk-h: 1920px;
+  --kk-ad-h: 490px;         /* 상단 광고 영역 = 센터 배너 원본 1080 × 490 (비율 그대로) */
+  --kk-logo-h: 68px;        /* 헤더 로고 높이 (너비는 원본 비율로 자동) */
+  --kk-header-h: 120px;
+  --kk-touch: 112px;        /* 주요 버튼 높이 */
+  --kk-gutter: 64px;
+  --kk-low-offset: 0px;     /* 낮은 화면 모드에서 콘텐츠를 내리는 값 */
+
+  /* ---- Motion --------------------------------------------------------- */
+  --kk-ease: cubic-bezier(.2, .7, .2, 1);
+  --kk-dur: 240ms;
+}
+
+/* 큰 글씨 모드 ------------------------------------------------------------ */
+.kk[data-text="large"] {
+  --kk-fs-display: 82px; --kk-fs-h1: 70px; --kk-fs-h2: 60px; --kk-fs-tile: 58px;
+  --kk-fs-lg: 46px; --kk-fs-body: 40px; --kk-fs-sm: 34px; --kk-fs-xs: 28px;
+}
+
+/* 고대비 모드: 검정 바탕 + 흰 글씨 + 노랑 강조 ----------------------------- */
+.kk[data-contrast="high"] {
+  --kk-primary: #FFD60A;
+  --kk-on-primary: #000000;
+  --kk-primary-soft: #2A2A2A;
+  --kk-accent: #FFFFFF;
+  --kk-ink: #FFFFFF; --kk-ink-2: #FFFFFF; --kk-ink-3: #FFE680;
+  --kk-line: #FFFFFF; --kk-fill: #1C1C1C;
+  --kk-bg: #000000; --kk-surface: #000000;
+  --kk-shadow: none; --kk-shadow-press: none;
+}
+
+/* 낮은 화면 모드: 휠체어 이용자·어린이 손이 닿는 아래쪽으로 콘텐츠 이동 ------
+   광고와 하단 도움 바는 그대로 두고, 광고 아래에 빈 공간을 넣어 버튼을 내립니다. */
+.kk[data-low="on"] {
+  --kk-low-offset: 220px;
+}

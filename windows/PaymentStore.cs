@@ -1,0 +1,114 @@
+using System.Text.Json;
+using System.Text.Json.Nodes;
+
+namespace MapoKiosk;
+
+/// <summary>
+/// 이 키오스크에서 승인된 카드 결제 기록 (payments.json) — 관리자 화면 '결제 내역'과 결제 취소에 씀.
+/// 1년이 지난 기록은 지움.
+/// </summary>
+public sealed class PaymentStore
+{
+    readonly object gate = new();
+    static string FilePath => Path.Combine(KioskSettings.DataDir, "payments.json");
+    List<JsonObject> items;
+
+    public PaymentStore()
+    {
+        try { items = File.Exists(FilePath) ? JsonSerializer.Deserialize<List<JsonObject>>(File.ReadAllText(FilePath)) ?? [] : []; }
+        catch (Exception ex) { Log.Error("payments.json을 읽지 못했어요", ex); items = []; }
+        lock (gate)
+        {
+            var n = items.RemoveAll(i => DateTimeOffset.TryParse((string?)i["approvedAt"], out var t) && t < DateTimeOffset.Now.AddYears(-1));
+            if (n > 0) Save();
+        }
+    }
+
+    public JsonObject Add(string approvalNo, int amount, string item, string method, bool demo, JsonObject? member = null, JsonObject? program = null)
+    {
+        var p = new JsonObject
+        {
+            ["id"] = "PAY-" + DateTime.Now.ToString("yyMMdd-HHmmss-fff"),
+            ["approvalNo"] = approvalNo, ["amount"] = amount, ["item"] = item, ["method"] = method,
+            ["approvedAt"] = DateTimeOffset.Now.ToString("o"), ["status"] = "approved", ["demo"] = demo,
+            ["memberId"] = (string?)member?["id"], ["memberName"] = (string?)member?["name"],
+            ["programId"] = (string?)program?["id"], ["programName"] = (string?)program?["name"], ["term"] = (string?)program?["term"],
+        };
+        lock (gate) { items.Insert(0, p); Save(); }
+        return p;
+    }
+
+    public object Counts() { lock (gate) return new { total = items.Count, approved = items.Count(i => (string?)i["status"] == "approved") }; }
+    public JsonArray List() { lock (gate) return new JsonArray(items.Take(100).Select(i => (JsonNode)i.DeepClone()).ToArray()); }
+
+    public JsonObject? Get(string id) { lock (gate) return (JsonObject?)items.FirstOrDefault(i => (string?)i["id"] == id)?.DeepClone(); }
+
+    /// <summary>재수강 접수번호(통합플랫폼은 거래번호)와 영수증 내용을 결제 기록에 붙임</summary>
+    public void Attach(string approvalNo, string? receiptNo, JsonObject? receipt = null)
+    {
+        lock (gate)
+        {
+            var it = items.FirstOrDefault(i => (string?)i["approvalNo"] == approvalNo); if (it == null) return;
+            it["receiptNo"] = receiptNo;
+            if (receipt != null) it["receipt"] = receipt.DeepClone();
+            it["synced"] = false; Save();
+        }
+    }
+    /// <summary>필드 더하기 (할부·카드사·통합플랫폼 여부 등)</summary>
+    public void Set(string id, JsonObject fields)
+    {
+        lock (gate) { var it = items.FirstOrDefault(i => (string?)i["id"] == id); if (it == null) return; foreach (var (k, v) in fields) it[k] = v?.DeepClone(); it["synced"] = false; Save(); }
+    }
+    public void SetByApproval(string approvalNo, JsonObject fields)
+    {
+        string? id; lock (gate) id = (string?)items.FirstOrDefault(i => (string?)i["approvalNo"] == approvalNo)?["id"];
+        if (id != null) Set(id, fields);
+    }
+
+    /// <summary>관리 서버(관리 웹 '결제 현황')로 보내기 — 바뀐 것만, 영수증 내용은 빼고</summary>
+    public async Task SyncAsync(Func<HttpMethod, string, object?, Task<HttpResponseMessage>> send, string kioskId)
+    {
+        List<JsonObject> pending;
+        lock (gate) pending = items.Where(i => (bool?)i["synced"] != true).Select(i => (JsonObject)i.DeepClone()).ToList();
+        foreach (var r in pending)
+        {
+            var body = (JsonObject)r.DeepClone();
+            body.Remove("synced"); body.Remove("receipt");
+            body["kioskId"] = kioskId; body["localId"] = (string?)r["id"];
+            using var res = await send(HttpMethod.Post, "/api/kiosk/payments", body);
+            if (!res.IsSuccessStatusCode) { Log.Warn($"결제 기록 전송 실패 HTTP {(int)res.StatusCode}"); break; }
+            lock (gate) { var it = items.FirstOrDefault(i => (string?)i["id"] == (string?)r["id"]); if (it != null && JsonNode.DeepEquals(Strip(it), Strip(r))) { it["synced"] = true; Save(); } }
+        }
+    }
+    static JsonObject Strip(JsonObject o) { var c = (JsonObject)o.DeepClone(); c.Remove("synced"); return c; }
+    /// <summary>결제 취소를 회원관리 시스템에 알린 결과: done · failed · off</summary>
+    public void SetMemberSync(string id, string status, string? message)
+    {
+        lock (gate) { var it = items.FirstOrDefault(i => (string?)i["id"] == id); if (it == null) return; it["memberSync"] = status; it["memberSyncMessage"] = message; it["memberSyncAt"] = DateTimeOffset.Now.ToString("o"); it["synced"] = false; Save(); }
+    }
+
+    public void MarkCancelled(string id)
+    {
+        lock (gate)
+        {
+            var it = items.FirstOrDefault(i => (string?)i["id"] == id);
+            if (it == null) return;
+            it["status"] = "cancelled";
+            it["cancelledAt"] = DateTimeOffset.Now.ToString("o");
+            it["synced"] = false;
+            Save();
+        }
+    }
+
+    void Save()
+    {
+        try
+        {
+            Directory.CreateDirectory(KioskSettings.DataDir);
+            var tmp = FilePath + ".tmp";
+            File.WriteAllText(tmp, JsonSerializer.Serialize(items, new JsonSerializerOptions { WriteIndented = true }));
+            File.Move(tmp, FilePath, overwrite: true);
+        }
+        catch (Exception ex) { Log.Error("payments.json 저장 실패", ex); }
+    }
+}

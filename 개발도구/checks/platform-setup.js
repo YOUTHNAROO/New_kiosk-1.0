@@ -1,0 +1,10 @@
+const s = await KioskKit.native.call('settings.get');
+s.member.mode = 'platform';
+s.member.platform = Object.assign({}, s.member.platform || {}, { url: 'http://127.0.0.1:5410', basePath: '/be.asp/ty.youth', centerId: '116', apiKey: 'TEST-KEY', write: true, userId: 'KIOSK' });
+s.memberCard.mode = 'reader'; s.memberCard.input = 'keyboard';
+s.card.mode = 'demo';
+await KioskKit.native.call('settings.save', s);
+const t = await KioskKit.native.call('device.test', { target: 'member', settings: s }, 30000);
+const info = await KioskKit.native.call('platform.info', {});
+setTimeout(() => location.reload(), 300);
+return { test: t, info };
