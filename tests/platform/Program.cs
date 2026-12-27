@@ -15,7 +15,7 @@ static async Task Reject(Func<Task> invoke)
     catch (KioskException) { return; }
     throw new Exception("Expected rejection");
 }
-var config = new KioskConfig.PlatformPart();
+var config = new KioskConfig.PlatformPart { ApiKey = "unit", Url = "https://unit.invalid", CenterId = "C", Ip = "127.0.0.1" };
 var ct = CancellationToken.None;
 var api = Http.Transport;
 async Task<JsonNode?> Period(string stamp)
@@ -63,7 +63,7 @@ var member = new JsonObject { ["id"] = "M" };
 var items = new JsonArray(new JsonObject { ["id"] = "S-T-1", ["months"] = 1 });
 int payments = 0, prints = 0;
 Task<JsonObject> Register(int expected = 12000) => platform.RetakePayAsync(member, items, 0, expected,
-    (amount, months) => { payments++; return Task.FromResult(new PaymentResult(true, "TEST", null)); },
+    (amount, months, sale) => { payments++; return Task.FromResult(new PaymentResult(true, "TEST", null)); },
     (_, _) => { prints++; return Task.FromResult(true); }, ct);
 await Reject(() => Register()); // write defaults to off
 config.Write = true;
@@ -103,9 +103,128 @@ var refund = new JsonObject { ["memberCode"] = "M", ["trsNo"] = "T", ["trsSeq"] 
 api.Fault = "refund_request_save_data";
 await Reject(() => platform.RefundAsync(refund, ct));
 Check(api.Count("refund_request_save_data") == 1, "no repeated refund on missing result");
+api.Fault = "";
+var missing = await platform.RetakePayAsync(member, items, 0, 12000, (_, _, _) => Task.FromResult(NiceSale.Unclear()),
+    (_, _) => throw new Exception("unconfirmed receipt"), ct);
+Check((bool?)missing["paymentUnknown"] == true && (bool?)missing["saved"] == false, "unknown status");
+api.Fault = "unauthorizedInsert";
+api.Calls.Clear();
+await Reject(() => Register());
+Check(api.Count("Insert_Save_Data_Multi") == 1, "no insert replay on authorization failure");
+api.Fault = "";
+var localTerminal = new YouthPlatform(config, "item");
+Task<JsonObject> WithVcat(YouthPlatform client) => client.RetakePayAsync(member, items, 0, 12000,
+    (_, _, s) => Task.FromResult(s is { Terminal: "TESTTEST01", Vat: 1091 } ? new PaymentResult(true, "TEST", null) : NiceSale.Unclear()),
+    (_, _) => Task.FromResult(true), ct);
+api.Calls.Clear();
+await Reject(() => WithVcat(new YouthPlatform(config, "server")));
+api.Fault = "wrongVan";
+await Reject(() => WithVcat(localTerminal));
+Check(api.Count("Insert_Save_Data_Multi") == 0 && api.Count("system_setting") == 2, "tax and VAN check before insert");
+api.Fault = "";
+Check((bool?)(await WithVcat(localTerminal))["saved"] == true && api.Count("system_setting") == 3, "live terminal lookup each sale");
+var selected = await localTerminal.RetakeListAsync("M", ct);
+selected[0]!["months"] = 1;
+await Reject(() => new YouthPlatform(config, "server").RetakeQuoteAsync("M", selected, ct));
+Check((await localTerminal.RetakeQuoteAsync("M", selected, ct)).Count == 1, "VCAT preflight with item policy");
 api.Fault = "wrongCenter";
 await Reject(() => new YouthPlatform(config).RetakeListAsync("M", ct));
 Console.WriteLine("Platform periods, closing times, holiday, polling, quote validation, write gate, approval, receipt, member, entry and refund order OK");
+
+const string ini = """
+[SERVER]
+IP=aHR0cDovL3BsYXRmb3JtLnlvdXRoLnNlb3VsLmty
+BASE_URI=/be.asp/ty.youth
+API_KEY=dW5pdA==
+[LAST_CONNECT]
+CenterID=116
+[RECEIPT_PRINTER]
+USE_YN=Y
+TYPE=SERIAL
+PORT=1
+BAUDRATE=115200
+[MEMBER_CONFIRM]
+USE_YN=Y
+KIND=BARCODE
+TYPE=SERIAL
+PORT=2
+BAUDRATE=9600
+[CREDIT_CARD]
+USE_YN=Y
+TYPE=V
+PORT=5
+BAUDRATE=9600
+[KIOSK_GOLF_CONFIG]
+RECEIPT_PRINTER_USE_YN=Y
+SECOND_AUTO_FORM_CLOSE=20
+SECOND_AUTO_GOODBYEFORM_CLOSE=3
+""";
+var local = new KioskConfig();
+local.Kiosk.Location = "B1";
+local.Member.Platform.Write = true;
+var merged = GymusSettings.Import(System.Text.Encoding.UTF8.GetBytes(ini), local);
+Check(merged.Kiosk.Location == "B1" && local.Member.Platform.Write && !merged.Member.Platform.Write &&
+      merged.Member.Platform.ApiKey == "unit" && merged.Masked().Member.Platform.ApiKey == "" && merged.Masked().PlatformConfigured == true, "import and masking");
+Check(merged.Card.Mode == "niceVcat" && merged.Card.Van == "NICE" && merged.Card.ReaderPort == "COM5" && merged.Printer.Port == "COM1" &&
+      merged.MemberCard.Port == "COM2" && merged.MemberCard.Mode == "reader" && merged.Screen.IdleSeconds == 20 && merged.Screen.ResultSeconds == 3, "ports and timing");
+var remote = merged.Masked();
+remote.Member.Platform.Url = "https://invalid.example";
+remote.KeepSecretsFrom(merged);
+Check(remote.Member.Platform.ApiKey == "", "credential not transferred to a different server");
+foreach (var malformed in new[] { ini.Replace("PORT=2", "PORT=1"), ini.Replace("116", "123"), ini.Replace("dW5pdA==", "!"), ini.Replace("SERIAL", "USB") })
+    await Reject(() => Task.FromResult(GymusSettings.Import(System.Text.Encoding.UTF8.GetBytes(malformed), local)));
+var sale = new NiceSale("TESTTEST01", 1000, 0);
+var frame = Uri.UnescapeDataString(sale.Packet(11000, 0));
+Check(int.Parse(frame[..4]) == frame.Length-4 && int.Parse(frame[12..16]) == frame.Length-16 && frame[16..].StartsWith("NICEVCAT\a0200"), "VCAT header");
+var cancel = Uri.UnescapeDataString(sale.Packet(11000, 0, "TEST", "20261227")).Split('\u001c');
+Check(cancel[0].EndsWith("0420") && cancel[7] == "TEST" && cancel[8] == "261227" && cancel[9] == "TESTTEST01", "original approval for cancellation");
+var fields = new[] { "0210","10","0000","000000011000","000000001000","0","00","TEST","261227101100","01","TEST","01","TEST","","TESTTEST01","","","" };
+string Reply() => string.Join('\u001c', fields);
+Check(sale.ReadReply(Reply(), 11000, 0, false).Approved, "VCAT approval");
+Check(sale.ReadReply(Reply(), 11001, 0, false).Uncertain, "wrong amount");
+fields[0] = "0430";
+Check(sale.ReadReply(Reply(), 11000, 0, true).Approved && sale.ReadReply(Reply(), 11000, 0, false).Uncertain, "cancellation response");
+fields[0] = "0210";
+fields[2] = "8326";
+Check(!sale.ReadReply(Reply(), 11000, 0, false).Approved && !sale.ReadReply(Reply(), 11000, 0, false).Uncertain, "explicit rejection");
+Check(sale.ReadReply("",11000,0,false).Uncertain, "missing response");
+var setting = new JsonObject { ["Van_Gubun"] = "04", ["Terminal_ID1"] = "TESTTEST01" };
+var lines = new JsonArray(new JsonObject { ["raw"] = new JsonObject { ["Vat_Yn"] = "Y" } });
+var bill = new JsonArray(new JsonObject { ["quote"] = new JsonObject(), ["amount"] = 11000 });
+await Reject(() => Task.FromResult(NiceSale.Prepare(setting, lines, bill, 11000,"server")));
+Check(NiceSale.Prepare(setting, lines, bill, 11000,"item").Vat == 1000, "configured tax");
+bill[0]!["quote"]!["Vat_Amount"] = 1000;
+Check(NiceSale.Prepare(setting, lines, bill, 11000,"server").Vat == 1000, "explicit tax");
+bill[0]!["quote"]!["Deduct_Amount"] = 1000;
+await Reject(() => Task.FromResult(NiceSale.Prepare(setting, lines, bill, 11000,"server")));
+var scratch = Directory.CreateTempSubdirectory("kiosk-check-");
+try
+{
+    KioskSettings.DataDir = scratch.FullName;
+    var store = new ConfigStore(new KioskSettings());
+    store.SaveLocal(merged);
+    var disk = JsonNode.Parse(File.ReadAllText(ConfigStore.FilePath))!;
+    Check((string?)disk["member"]?["platform"]?["apiKey"] == "" && (string?)disk["localPlatformKey"] == "protected", "isolated local key slot");
+    var restored = new ConfigStore(new KioskSettings()).Current;
+    Check(restored.Member.Platform.ApiKey == "unit" && !JsonSerializer.Serialize(restored.Masked()).Contains("protected"), "restored key remains local");
+    var ledger = new PaymentStore();
+    var row = ledger.Add("TEST", 11000, "lesson", "card");
+    string id = (string)row["id"]!;
+    ledger.Set(id, new JsonObject { ["nice"] = new JsonObject { ["terminal"] = "TESTTEST01" },
+        ["receipt"] = new JsonObject { ["card"] = new JsonObject { ["terminalId"] = "TESTTEST01" } } });
+    Check(!ledger.List().ToJsonString().Contains("TESTTEST01") && ledger.BeginCancellation(id), "private cancellation metadata");
+    Check(!new PaymentStore().BeginCancellation(id), "pending cancel survives restart");
+    await ledger.SyncAsync((_, _, data) =>
+    {
+        Check(!JsonSerializer.Serialize(data).Contains("TESTTEST01"), "terminal info excluded from sync");
+        return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK));
+    }, "unit");
+    ledger.MarkCancelled(id);
+    Check((bool?)ledger.Get(id)?["cancelPending"] == false && !ledger.BeginCancellation(id), "final cancel cannot be repeated");
+}
+finally { scratch.Delete(true); }
+Console.WriteLine("Local configuration storage, private sync and cancellation lock OK");
+Console.WriteLine("Gymus settings, secret isolation, ports, VCAT packet, tax, decline, cancellation and unknown state OK");
 
 sealed class Handler : HttpMessageHandler
 {
@@ -117,6 +236,8 @@ sealed class Handler : HttpMessageHandler
     {
         var op = request.RequestUri!.Segments.Last();
         Calls.Add(op);
+        if (Fault == "unauthorizedInsert" && op == "Insert_Save_Data_Multi")
+            return Task.FromResult(new HttpResponseMessage(HttpStatusCode.Unauthorized));
         if (op == Fault && op == "approval_insert") throw new HttpRequestException();
         var result = new { ResultCode = 0 };
         object? row = op switch
@@ -128,7 +249,8 @@ sealed class Handler : HttpMessageHandler
             "repayment_term" => new { Rerequisition_start_day = From.ToString("00"), Rerequisition_end_day = To.ToString("00") },
             "center_holiday_check" => new { cnt = Holiday.ToString() },
             "date_time" => new { TO_DATE = Time },
-            "repayment_member_valid_list" => new { Sales_Code = "S", Trs_No = "T", Trs_Seq = "1", Unit_Price = "12000", Month_Qty = "01", Start_Date = "20261101", End_Date = "20261130" },
+            "system_setting" => new { Van_Gubun = Fault == "wrongVan" ? "00" : "04", Terminal_ID1 = "TESTTEST01" },
+            "repayment_member_valid_list" => new { Vat_Yn = "Y", Sales_Code = "S", Trs_No = "T", Trs_Seq = "1", Unit_Price = "12000", Month_Qty = "01", Start_Date = "20261101", End_Date = "20261130" },
             "repayment_recalc" => new { Member_Code = Fault == "otherMember" ? "X" : "M", Sales_Code = "S", Unit_Price = "12000",
                 Receive_Amount = Fault == "amount" ? (int?)null : 12000, Month_Qty = "01", Start_Date = "20261101", End_Date = "20261130" },
             "trs_no" => new { State = 1 },
@@ -155,15 +277,18 @@ static class Log
 }
 static class Receipt { public static string MaskCard(string? card) => ""; }
 public sealed class KioskException(string message) : Exception(message);
-public sealed record PaymentResult(bool Approved, string? ApprovalNo, string? Message, JsonObject? Detail = null);
-public sealed record TestResult(bool Ok, string Message);
-public static class KioskConfig
+// Isolate Windows storage from the cross-platform contract checks.
+public class KioskSettings
 {
-    public class PlatformPart
-    {
-        public string Url = "https://unit.invalid", BasePath = "/test", CenterId = "C", ApiKey = "test", UserId = "test", Ip = "127.0.0.1";
-        public string SpaceComma = "", SpaceRental = "", SpaceGroup = "";
-        public int TokenMinutes = 30, RetakeFrom = 1, RetakeTo = 31;
-        public bool PostJson, Write, LimitRetake;
-    }
+    public static string DataDir { get; set; } = "";
+    public string AdminPin = "", ServerUrl = "", DeviceKey = "";
+}
+static class LocalPlatformKey
+{
+    public static string Protect(string value) => value == "unit" ? "protected" : "";
+    public static string Restore(string value) => value == "protected" ? "unit" : "";
+}
+static class ServerClient
+{
+    public static bool Trusted(string? url) => url?.StartsWith("https://") == true;
 }

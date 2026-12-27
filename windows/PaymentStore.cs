@@ -41,7 +41,16 @@ public sealed class PaymentStore
     // 이전 설치에서 남은 모의 거래는 조회·취소·전송 대상에서 제외한다.
     static bool Live(JsonObject row) => (bool?)row["demo"] != true;
     public object Counts() { lock (gate) return new { total = items.Count, approved = items.Count(i => (string?)i["status"] == "approved") }; }
-    public JsonArray List() { lock (gate) return new JsonArray(items.Where(Live).Take(100).Select(i => (JsonNode)i.DeepClone()).ToArray()); }
+    public JsonArray List()
+    {
+        lock (gate) return new JsonArray(items.Where(Live).Take(100).Select(i =>
+        {
+            var copy = i.DeepClone().AsObject();
+            copy.Remove("nice");
+            if (copy["receipt"]?["card"] is JsonObject card) card.Remove("terminalId");
+            return (JsonNode)copy;
+        }).ToArray());
+    }
 
     public JsonObject? Get(string id) { lock (gate) return (JsonObject?)items.FirstOrDefault(i => Live(i) && (string?)i["id"] == id)?.DeepClone(); }
 
@@ -75,7 +84,7 @@ public sealed class PaymentStore
         foreach (var r in pending)
         {
             var body = (JsonObject)r.DeepClone();
-            body.Remove("synced"); body.Remove("receipt");
+            body.Remove("synced"); body.Remove("receipt"); body.Remove("nice");
             body["kioskId"] = kioskId; body["localId"] = (string?)r["id"];
             using var res = await send(HttpMethod.Post, "/api/kiosk/payments", body);
             if (!res.IsSuccessStatusCode) { Log.Warn($"결제 기록 전송 실패 HTTP {(int)res.StatusCode}"); break; }
@@ -89,6 +98,20 @@ public sealed class PaymentStore
         lock (gate) { var it = items.FirstOrDefault(i => (string?)i["id"] == id); if (it == null) return; it["memberSync"] = status; it["memberSyncMessage"] = message; it["memberSyncAt"] = DateTimeOffset.Now.ToString("o"); it["synced"] = false; Save(); }
     }
 
+    public bool BeginCancellation(string id)
+    {
+        lock (gate)
+        {
+            var item = items.FirstOrDefault(i => Live(i) && (string?)i["id"] == id);
+            if (item == null || (string?)item["status"] != "approved" || (bool?)item["cancelPending"] == true) return false;
+            item["cancelPending"] = true;
+            item["synced"] = false;
+            if (Save()) return true;
+            item["cancelPending"] = false;
+            return false;
+        }
+    }
+
     public void MarkCancelled(string id)
     {
         lock (gate)
@@ -96,13 +119,14 @@ public sealed class PaymentStore
             var it = items.FirstOrDefault(i => (string?)i["id"] == id);
             if (it == null) return;
             it["status"] = "cancelled";
+            it["cancelPending"] = false;
             it["cancelledAt"] = DateTimeOffset.Now.ToString("o");
             it["synced"] = false;
             Save();
         }
     }
 
-    void Save()
+    bool Save()
     {
         try
         {
@@ -110,7 +134,8 @@ public sealed class PaymentStore
             var tmp = FilePath + ".tmp";
             File.WriteAllText(tmp, JsonSerializer.Serialize(items, new JsonSerializerOptions { WriteIndented = true }));
             File.Move(tmp, FilePath, overwrite: true);
+            return true;
         }
-        catch (Exception ex) { Log.Error("payments.json 저장 실패", ex); }
+        catch (Exception ex) { Log.Error("payments.json 저장 실패", ex); return false; }
     }
 }

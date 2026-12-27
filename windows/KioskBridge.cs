@@ -199,10 +199,24 @@ public sealed class KioskBridge(MainForm form, CoreWebView2 core, KioskSettings 
                 var p = payments.Get((string?)a["id"] ?? "") ?? throw new KioskException("결제 기록을 찾지 못했어요.");
                 if ((string?)p["status"] != "approved") throw new KioskException("이미 취소된 결제예요.");
                 int amt = (int?)p["amount"] ?? 0;
-                var cr = await devices().Payment.CancelAsync((string?)p["approvalNo"] ?? "", amt, (string?)p["approvedAt"] ?? "", ct);
+                if ((bool?)p["cancelPending"] == true) throw new KioskException("취소 진행 또는 결과 미확인 거래입니다. 단말기에서 상태를 확인해 주세요.");
+                if ((p["nice"] != null) != (c.Card.Mode == "niceVcat")) throw new KioskException("원승인과 같은 연결 방식에서 취소해 주세요.");
+                var pid = (string?)p["id"] ?? "";
+                var terminal = devices().Payment;
+                if (terminal is NiceVcat nv && !(await nv.TestAsync(ct)).Ok) throw new KioskException("VCAT 연결을 확인해 주세요.");
+                if (!payments.BeginCancellation(pid)) throw new KioskException("취소 상태를 확인하지 못했습니다. 단말기에서 확인해 주세요.");
+                CancelResult cr;
+                var top = form.TopMost;
+                try
+                {
+                    if (terminal is NiceVcat) form.TopMost = false;
+                    cr = await terminal.CancelAsync((string?)p["approvalNo"] ?? "", amt, (string?)p["approvedAt"] ?? "", ct, p);
+                }
+                finally { if (!form.IsDisposed && terminal is NiceVcat) form.TopMost = top; }
+                if (!cr.Uncertain && !cr.Cancelled) payments.Set(pid, new JsonObject { ["cancelPending"] = false });
                 if (!cr.Cancelled) throw new KioskException(cr.Message ?? "결제를 취소하지 못했어요.");
                 payments.MarkCancelled((string?)p["id"] ?? "");
-                Log.Info($"관리자 화면에서 결제 취소: {(string?)p["approvalNo"]} {amt:N0}원");
+                Log.Info("관리자 화면에서 결제 취소 완료");
                 // 취소전표: 결제 때 영수증이 남아 있으면 같은 내용으로, 없으면 결제 기록으로
                 var cr2 = (p["receipt"] as JsonObject)?.DeepClone() as JsonObject ?? new JsonObject
                 {
@@ -315,7 +329,12 @@ public sealed class KioskBridge(MainForm form, CoreWebView2 core, KioskSettings 
             case "platform.retakeList":
                 return await devices().Platform.RetakeListAsync((string?)a["memberCode"] ?? "", ct);
             case "platform.retakeQuote":
-                return await devices().Platform.RetakeQuoteAsync((string?)a["memberCode"] ?? "", a["items"] as JsonArray ?? [], ct);
+            {
+                var d = devices();
+                if (d.Payment is NiceVcat vcat && !(await vcat.TestAsync(ct)).Ok)
+                    throw new KioskException("카드 단말기에 연결할 수 없어요. 안내데스크에서 신청해 주세요.");
+                return await d.Platform.RetakeQuoteAsync((string?)a["memberCode"] ?? "", a["items"] as JsonArray ?? [], ct);
+            }
             case "platform.retakePay":
             {
                 var member = a["member"] as JsonObject ?? throw new KioskException("회원 정보가 없어요.");
@@ -324,14 +343,28 @@ public sealed class KioskBridge(MainForm form, CoreWebView2 core, KioskSettings 
                 var inst = (int?)a["installment"] ?? 0;
                 var title = items.Count == 1 ? (string?)items[0]?["name"] ?? "수강료" : $"{(string?)items[0]?["name"]} 외 {items.Count - 1}건";
                 var d = devices();
+                if (d.Payment is OffPaymentTerminal) throw new KioskException("결제기 설정을 확인해 주세요.");
+                if (d.Payment is NiceVcat vcat && !(await vcat.TestAsync(ct)).Ok)
+                    throw new KioskException("카드 단말기에 연결할 수 없어요. 안내데스크에서 신청해 주세요.");
                 var res = await d.Platform.RetakePayAsync(member, items, inst, (int?)a["expectedTotal"] ?? -1,
-                    async (amount, installment) =>
+                    async (amount, installment, sale) =>
                     {
-                        var r = await d.Payment.ApproveAsync(amount, title, ct, installment);
+                        var top = form.TopMost;
+                        PaymentResult r;
+                        try
+                        {
+                            if (sale != null) form.TopMost = false;
+                            r = await d.Payment.ApproveAsync(amount, title, ct, installment, sale);
+                        }
+                        finally { if (!form.IsDisposed && sale != null) form.TopMost = top; }
                         if (r.Approved)
                         {
                             var rec = payments.Add(r.ApprovalNo ?? "", amount, title, (string?)a["methodTitle"] ?? "카드", new JsonObject { ["id"] = (string?)member["id"], ["name"] = (string?)member["name"] }, new JsonObject { ["name"] = title });
-                            payments.Set((string?)rec["id"] ?? "", new JsonObject { ["installment"] = installment, ["platform"] = true, ["cardName"] = (string?)r.Detail?["cardName"] ?? "" });
+                            payments.Set((string?)rec["id"] ?? "", new JsonObject
+                            {
+                                ["installment"] = installment, ["platform"] = true, ["cardName"] = (string?)r.Detail?["cardName"] ?? "",
+                                ["nice"] = sale == null ? null : new JsonObject { ["terminal"] = sale.Terminal, ["vat"] = sale.Vat, ["exempt"] = sale.Exempt, ["date"] = (string?)r.Detail?["approvalDate"] }
+                            });
                         }
                         return r;
                     },
@@ -477,6 +510,12 @@ public sealed class KioskBridge(MainForm form, CoreWebView2 core, KioskSettings 
             case "logs": return new { text = EngineerTools.Tail((string?)a["file"], (int?)a["lines"] ?? 300) };
             case "queues":
                 return new { refunds = refunds.Counts(), guestbook = guestbook.Counts(), payments = payments.Counts(), ads = server.CachedAds().Count, server = server.Status, dataDir = KioskSettings.DataDir };
+            case "importGymus":
+            {
+                await Task.Yield();
+                var incoming = GymusImport.Choose(form, cfg);
+                return new { ok = true, settings = incoming?.Masked() };
+            }
             case "exportSettings":
                 return new { ok = true, path = EngineerTools.ExportSettings(c.Masked()) };
             case "resetSettings":

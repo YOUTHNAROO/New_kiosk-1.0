@@ -276,6 +276,12 @@
         btn('지금 서버로 보내기', async () => { await run(env, () => env.store.eng('syncNow'), '서버와 맞추는 중', '보냈어요. 몇 초 뒤 숫자가 바뀌어요.'); setTimeout(() => reload(env, 'queues'), 3000); }, 'secondary'),
         btn([icon('refresh'), '새로고침'], () => reload(env, 'queues'), 'ghost'),
         btn('데이터 폴더 열기', () => run(env, () => env.store.eng('openFolder', { which: 'data' }), '여는 중'), 'ghost'))),
+      card(label('기존 Gymus에서 전환'),
+        help('이 PC에서 Gymus.ini를 선택해 통합플랫폼 키, 프린터, 회원증 리더와 NICE 가상 단말기 설정을 가져옵니다. 기기 위치와 배치도는 유지되고 플랫폼 저장은 꺼집니다.'),
+        btn('Gymus.ini 가져오기', async () => {
+          const result = await run(env, () => env.store.eng('importGymus', {}, 600000), '설정 확인 중');
+          if (result?.settings) { env.R.apply(result.settings); env.finish(); }
+        }, 'secondary')),
       card(label('이 키오스크 설정 (비밀값 가림)'), h('pre', { class: 'kke-log kke-log--short' }, masked),
         h('div', { class: 'kka-actions' },
           btn('설정 파일로 내보내기', () => run(env, () => env.store.eng('exportSettings'), '내보내는 중', (r) => `저장했어요: ${r.path}`), 'secondary'),

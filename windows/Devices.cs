@@ -17,12 +17,8 @@ namespace MapoKiosk;
    -------------------------------------------------------------------------- */
 
 /// <summary>Detail: 통합플랫폼 승인 기록(approval_insert)에 쓰는 카드 정보 { cardNo(가린 번호), cardName, acquirer, purchaseCode, terminalId, responseCode, approvalDate, approvalTime }</summary>
-public sealed record PaymentResult(bool Approved, string? ApprovalNo, string? Message, JsonObject? Detail = null);
-public sealed record TestResult(bool Ok, string Message);
 /// <summary>입차 차량. Image: 입차 사진 (data URL — 화면이 바로 띄울 수 있게 앱이 받아서 바꿔 줌)</summary>
 public sealed record Vehicle(string Id, string Plate, string InAt, string? Desc, string? Image = null);
-public sealed record CancelResult(bool Cancelled, string? Message);
-
 public static class Http
 {
     public static readonly HttpClient Client = new(new HttpClientHandler { AllowAutoRedirect = false }) { Timeout = TimeSpan.FromSeconds(15) };
@@ -47,13 +43,13 @@ public sealed class Devices
 
     public static Devices Create(KioskConfig c) => new()
     {
-        Payment = c.Card.Mode switch { "agent" => new AgentPaymentTerminal(c.Card, c.VanName), _ => new OffPaymentTerminal() },
+        Payment = c.Card.Mode switch { "niceVcat" => new NiceVcat(), "agent" => new AgentPaymentTerminal(c.Card, c.VanName), _ => new OffPaymentTerminal() },
         Printer = new ReceiptPrinter(c),
         Parking = c.Parking.Mode switch { "api" => new ApiParking(c.Parking), _ => new OffParking() },
         Staff = new StaffCaller(c),
         Member = MemberApi.For(c.Member),
         Group = MemberApi.For(c.GroupDb),
-        Platform = new YouthPlatform(c.Member.Platform ?? new()),
+        Platform = new YouthPlatform(c.Member.Platform ?? new(), c.Card.Mode == "niceVcat" ? c.Card.VatPolicy : null),
     };
 
     /// <summary>관리 서버에 보고할 상태: ok · off · error</summary>
@@ -66,23 +62,13 @@ public sealed class Devices
 }
 
 /* ---- 카드 결제기 ---------------------------------------------------------- */
-public interface IPaymentTerminal
-{
-    string? LastError { get; }
-    /// <summary>installment: 할부 개월 (0·1 = 일시불)</summary>
-    Task<PaymentResult> ApproveAsync(int amount, string item, CancellationToken ct, int installment = 0);
-    Task<TestResult> TestAsync(CancellationToken ct);
-    /// <summary>승인 취소 (키오스크 관리자 화면의 결제 취소)</summary>
-    Task<CancelResult> CancelAsync(string approvalNo, int amount, string approvedAt, CancellationToken ct);
-}
-
 public sealed class OffPaymentTerminal : IPaymentTerminal
 {
     public string? LastError => null;
-    public Task<PaymentResult> ApproveAsync(int amount, string item, CancellationToken ct, int installment = 0) =>
+    public Task<PaymentResult> ApproveAsync(int amount, string item, CancellationToken ct, int installment = 0, NiceSale? sale = null) =>
         Task.FromResult(new PaymentResult(false, null, "지금은 카드 결제를 할 수 없어요. 1층 안내데스크로 와 주세요."));
     public Task<TestResult> TestAsync(CancellationToken ct) => Task.FromResult(new TestResult(false, "카드 결제기를 '사용 안 함'으로 해 두었어요."));
-    public Task<CancelResult> CancelAsync(string approvalNo, int amount, string approvedAt, CancellationToken ct) =>
+    public Task<CancelResult> CancelAsync(string approvalNo, int amount, string approvedAt, CancellationToken ct, JsonObject? record = null) =>
         Task.FromResult(new CancelResult(false, "카드 결제기를 '사용 안 함'으로 해 두어서 여기서 취소할 수 없어요. 결제 대행사 가맹점 화면에서 취소해 주세요."));
 }
 
@@ -92,15 +78,16 @@ public sealed class AgentPaymentTerminal(KioskConfig.CardPart c, string van) : I
     public string? LastError { get; private set; }
     string Base => c.AgentUrl.TrimEnd('/');
 
-    public async Task<PaymentResult> ApproveAsync(int amount, string item, CancellationToken ct, int installment = 0)
+    public async Task<PaymentResult> ApproveAsync(int amount, string item, CancellationToken ct, int installment = 0, NiceSale? sale = null)
     {
         try
         {
             using var res = await Http.Long.PostAsJsonAsync(Base + "/approve", new { amount, item, terminalId = c.TerminalId, van, installment }, ct);
             var j = await res.Content.ReadFromJsonAsync<JsonObject>(ct);
             LastError = null;
-            var ok = res.IsSuccessStatusCode && (bool?)j?["approved"] == true && !string.IsNullOrWhiteSpace((string?)j?["approvalNo"]);
-            Log.Info($"[결제] {item} {amount:N0}원 → {(ok ? "승인 " + (string?)j?["approvalNo"] : "거절 " + (string?)j?["message"])}");
+            if (!res.IsSuccessStatusCode || (bool?)j?["approved"] is not bool ok || ok && string.IsNullOrWhiteSpace((string?)j?["approvalNo"]))
+                return NiceSale.Unclear();
+            Log.Info(ok ? "[결제] 승인" : "[결제] 거절");
             // 결제 에이전트가 카드 정보를 주면 통합플랫폼 승인 기록에 씀 (cardNo 는 가린 번호만)
             return new PaymentResult(ok, (string?)j?["approvalNo"], ok ? null : (string?)j?["message"] ?? "카드 결제가 승인되지 않았어요.", ok ? j?.DeepClone() as JsonObject : null);
         }
@@ -108,26 +95,27 @@ public sealed class AgentPaymentTerminal(KioskConfig.CardPart c, string van) : I
         {
             LastError = Http.Short(ex);
             Log.Error("결제 에이전트 연결 실패", ex);
-            return new PaymentResult(false, null, "결제기와 연결되지 않았어요. 안내데스크에서 결제해 주세요.");
+            return NiceSale.Unclear();
         }
     }
 
     /// <summary>POST {agentUrl}/cancel → { cancelled, message }</summary>
-    public async Task<CancelResult> CancelAsync(string approvalNo, int amount, string approvedAt, CancellationToken ct)
+    public async Task<CancelResult> CancelAsync(string approvalNo, int amount, string approvedAt, CancellationToken ct, JsonObject? record = null)
     {
         try
         {
             using var res = await Http.Long.PostAsJsonAsync(Base + "/cancel", new { approvalNo, amount, approvedAt, terminalId = c.TerminalId, van }, ct);
             var j = await res.Content.ReadFromJsonAsync<JsonObject>(ct);
-            var ok = res.IsSuccessStatusCode && ((bool?)j?["cancelled"] ?? false);
-            Log.Info($"[결제 취소] {approvalNo} {amount:N0}원 → {(ok ? "취소됨" : "실패 " + (string?)j?["message"])}");
+            if (!res.IsSuccessStatusCode || (bool?)j?["cancelled"] is not bool ok)
+                return new CancelResult(false, "취소 결과를 단말기에서 확인해 주세요.", true);
+            Log.Info(ok ? "[결제 취소] 완료" : "[결제 취소] 실패");
             return new CancelResult(ok, ok ? null : (string?)j?["message"] ?? "결제를 취소하지 못했어요.");
         }
         catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
         {
             LastError = Http.Short(ex);
             Log.Error("결제 취소 중 결제 에이전트 연결 실패", ex);
-            return new CancelResult(false, "결제기와 연결되지 않았어요. 결제 대행사 가맹점 화면에서 취소해 주세요.");
+            return new CancelResult(false, "취소 응답이 없어요. 가맹점 화면에서 상태를 확인해 주세요.", true);
         }
     }
 

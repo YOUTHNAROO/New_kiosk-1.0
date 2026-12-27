@@ -49,7 +49,7 @@
     { "id": "rental", "title": "오늘 빌릴 보드게임이 있나요?", "type": "text", "options": [], "etc": false, "optional": true }
   ] },
   "memberCard": { "mode": "off", "input": "keyboard", "port": "COM2", "baud": 9600 },
-  "card":    { "mode": "off", "agentUrl": "http://127.0.0.1:8090", "van": "KICC", "vanOther": "", "terminalId": "" },
+  "card":    { "mode": "off", "agentUrl": "http://127.0.0.1:8090", "van": "KICC", "vanOther": "", "terminalId": "", "readerPort": "COM5", "readerBaud": 9600, "vatPolicy": "server" },
   "parking": { "mode": "off", "apiUrl": "", "apiKey*": "", "memberMinutes": 120, "showImage": true, "feeText": "무료 시간이 지나면 10분마다 500원이 붙어요." },
   "staffCall": { "enabled": true, "url": "", "message": "키오스크에서 직원을 호출했어요" }
 }
@@ -77,7 +77,9 @@
 - `card.van`: `KICC` · `NICE` · `KIS` · `KSNET` · `SMARTRO` · `KOCES` · `JTNET` · `DAOU` · `ETC`(이때 `card.vanOther`에 이름). 화면 라벨: 한국정보통신(KICC), NICE정보통신, KIS정보통신, KSNET, 스마트로, 코세스(KOCES), JTNet, 다우데이타, 기타
 
 - `revision`: 마지막으로 바꾼 시각(Unix ms). 키오스크에서 바꾸든 관리 웹에서 바꾸든 **더 큰 revision이 이깁니다.**
-- `card.mode`: `agent`(결제 에이전트 HTTP) · `off`
+- `card.mode`는 `niceVcat`(로컬 NICE VCAT HTTP 9188) · `agent`(결제 에이전트 HTTP) · `off`를 지원합니다. `niceVcat`은 `van=NICE`를 요구하고 `readerPort`와 `readerBaud`는 VCAT 설정 대조에 씁니다. `vatPolicy`는 `server` 또는 `item`입니다. [장치 설정과 승인 조건](docs/Gymus-전환.md)을 참고하세요.
+- `engineer.importGymus`는 인증된 Windows 설정 화면에서 파일 선택창을 엽니다. 키는 `localPlatformKey`로 로컬에만 보호 저장합니다. 화면과 상태 보고에는 `platformConfigured`만 포함하며 키 값은 비웁니다.
+- `platform.retakePay`가 `paymentUnknown=true`를 반환하면 재결제를 유도하지 않습니다. `cancelPending=true`인 거래는 취소 결과 확인 전 재취소할 수 없습니다.
 - `parking.mode`: `api` · `off`
 - `printer.paperWidth`: `58` 또는 `80` (mm)
 - `printer.logo`: 영수증 맨 위에 센터 로고를 흑백으로 찍어요(기본 켬). 그림은 키오스크 데이터 폴더의 `receipt-logo.png`가 있으면 그것, 없으면 화면 파일의 `assets/mapo-logo.png`. 로고를 찍으면 큰 센터 이름 줄 대신 사업장 정보에 `상호` 줄이 들어가요.
@@ -119,7 +121,7 @@
 ```json
 {
   "kioskId": "KIOSK-01", "name": "1층 로비 키오스크", "location": "1층 로비",
-  "appVersion": "1.5.1", "webVersion": "bundled",
+  "appVersion": "1.5.2", "webVersion": "bundled",
   "screen": "home", "uptimeSec": 3600, "updateStatus": null,
   "devices": { "printer": "ok", "card": "off", "parking": "off" },
   "settings": { "...KioskSettings, 비밀값은 빈 문자열": "" }

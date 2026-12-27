@@ -25,7 +25,7 @@ namespace MapoKiosk;
    기존 프로그램이 로그에 남기지 않은 부분(토큰을 보내는 헤더, 일부 POST 본문 형식)은 운영 전에
    업체(짐어스) 규격이나 시험 DB로 확인해야 합니다 — windows/README.md '통합플랫폼 연동' 참고.
    -------------------------------------------------------------------------- */
-public sealed class YouthPlatform(KioskConfig.PlatformPart p)
+public sealed class YouthPlatform(KioskConfig.PlatformPart p, string? niceTax = null)
 {
     const string Trouble = "통합플랫폼에 연결하지 못했어요. 1층 안내데스크로 와 주세요.";
     public string? LastError { get; private set; }
@@ -109,13 +109,18 @@ public sealed class YouthPlatform(KioskConfig.PlatformPart p)
     async Task<JsonObject> Call(HttpMethod m, string path, IDictionary<string, string?>? query, HttpContent? body, CancellationToken ct)
     {
         var url = Api + path + (query is { Count: > 0 } ? "?" + string.Join("&", query.Select(kv => $"{kv.Key}={Uri.EscapeDataString(kv.Value ?? "")}")) : "");
+        bool safeRead = m == HttpMethod.Get && path is not ("global/trs_no" or "global/jjim_cancel" or "global/kiosk_member_cancel");
         for (var attempt = 0; ; attempt++)
         {
             try
             {
                 await LoginAsync(ct);
                 using var res = await Http.Client.SendAsync(Req(m, url, body == null ? null : await Clone(body)), ct);
-                if ((int)res.StatusCode is 401 or 403 && attempt == 0) { token = null; continue; }
+                if ((int)res.StatusCode is 401 or 403)
+                {
+                    token = null;
+                    if (safeRead && attempt == 0) continue;
+                }
                 var j = await ReadAsync(res, ct);
                 LastError = null;
                 return j;
@@ -124,7 +129,7 @@ public sealed class YouthPlatform(KioskConfig.PlatformPart p)
             catch (KioskException) { throw; }
             catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
             {
-                if (attempt == 0 && m == HttpMethod.Get && path is not ("global/trs_no" or "global/jjim_cancel" or "global/kiosk_member_cancel")) { token = null; continue; }
+                if (attempt == 0 && safeRead) { token = null; continue; }
                 LastError = Http.Short(ex);
                 Log.Error($"[통합플랫폼] {path} 실패", ex); // 주소에 휴대폰 번호가 있을 수 있어 경로만 남김
                 throw new KioskException(Trouble);
@@ -324,6 +329,20 @@ public sealed class YouthPlatform(KioskConfig.PlatformPart p)
     /// <summary>개월 수를 바꿔 금액 다시 계산 (repayment_recalc). 금액은 늘 플랫폼이 계산한 값을 씀</summary>
     public async Task<JsonArray> RetakeQuoteAsync(string memberCode, JsonArray items, CancellationToken ct)
     {
+        var quotes = await CalculateAsync(memberCode, items, ct);
+        if (niceTax != null) await PrepareSaleAsync(items, quotes, quotes.Sum(q => (int?)q?["amount"] ?? 0), ct);
+        return quotes;
+    }
+
+    async Task<NiceSale?> PrepareSaleAsync(JsonArray items, JsonArray quotes, int total, CancellationToken ct)
+    {
+        if (niceTax == null) return null;
+        var sys = Rows(await Get("system_setting", new Dictionary<string, string?> { ["Center_ID"] = Center }, ct)).FirstOrDefault() as JsonObject;
+        return NiceSale.Prepare(sys ?? throw new KioskException("단말기 정보가 없어요."), items, quotes, total, niceTax);
+    }
+
+    async Task<JsonArray> CalculateAsync(string memberCode, JsonArray items, CancellationToken ct)
+    {
         if (string.IsNullOrWhiteSpace(memberCode) || items.Count == 0) throw new KioskException("회원과 강좌를 확인해 주세요.");
         var req = new JsonArray();
         foreach (var it in items)
@@ -375,7 +394,7 @@ public sealed class YouthPlatform(KioskConfig.PlatformPart p)
     }
 
     /// <summary>재등록 결제 — 기존 키오스크와 같은 순서. pay: 카드 승인 함수(금액, 할부) → 결과</summary>
-    public async Task<JsonObject> RetakePayAsync(JsonObject member, JsonArray items, int installment, int expectedTotal, Func<int, int, Task<PaymentResult>> pay, Func<JsonObject, JsonObject?, Task<bool>> print, CancellationToken ct)
+    public async Task<JsonObject> RetakePayAsync(JsonObject member, JsonArray items, int installment, int expectedTotal, Func<int, int, NiceSale?, Task<PaymentResult>> pay, Func<JsonObject, JsonObject?, Task<bool>> print, CancellationToken ct)
     {
         RequireWrite();
         if (!await paymentGate.WaitAsync(0, ct)) throw new KioskException("이미 접수를 처리하고 있어요.");
@@ -383,7 +402,7 @@ public sealed class YouthPlatform(KioskConfig.PlatformPart p)
         finally { paymentGate.Release(); }
     }
 
-    async Task<JsonObject> RegisterAsync(JsonObject member, JsonArray selected, int installment, int expectedTotal, Func<int, int, Task<PaymentResult>> pay, Func<JsonObject, JsonObject?, Task<bool>> print, CancellationToken ct)
+    async Task<JsonObject> RegisterAsync(JsonObject member, JsonArray selected, int installment, int expectedTotal, Func<int, int, NiceSale?, Task<PaymentResult>> pay, Func<JsonObject, JsonObject?, Task<bool>> print, CancellationToken ct)
     {
         var code = S(member["id"]);
         if (string.IsNullOrWhiteSpace(code) || selected.Count == 0) throw new KioskException("회원과 강좌를 확인해 주세요.");
@@ -400,12 +419,13 @@ public sealed class YouthPlatform(KioskConfig.PlatformPart p)
             item["months"] = I(pick?["months"]);
             items.Add(item.DeepClone());
         }
-        var quotes = await RetakeQuoteAsync(code, items, ct); // 화면이 보낸 금액이 아니라 다시 계산한 금액으로 결제
+        var quotes = await CalculateAsync(code, items, ct); // 화면이 보낸 금액이 아니라 다시 계산한 금액으로 결제
         var total = quotes.Sum(q => (int?)q?["amount"] ?? 0);
         if (quotes.Count != items.Count || total < 0 || total != expectedTotal)
             throw new KioskException("수강료가 변경되었어요. 금액을 다시 확인해 주세요.");
         if (total == 0) throw new KioskException("전액 감면 강좌는 1층 안내데스크에서 신청해 주세요.");
         if (installment != 0 && (total < 50000 || installment is < 2 or > 12)) throw new KioskException("할부 개월 수를 확인해 주세요.");
+        var sale = await PrepareSaleAsync(items, quotes, total, ct);
         var scheduleNow = await ReadSchedule(ct);
         if (!scheduleNow.Open) throw new KioskException("지금은 재접수 가능한 날짜 또는 시간이 아니에요.");
         var day = scheduleNow.Now.ToString("yyyyMMdd", Inv);
@@ -431,8 +451,13 @@ public sealed class YouthPlatform(KioskConfig.PlatformPart p)
         Log.Info($"[통합플랫폼] 재등록 접수 {trsNo} ({items.Count}건, {total:N0}원)");
 
         PaymentResult paid;
-        try { paid = await pay(total, installment); }
-        catch { await CancelPendingAsync(CancellationToken.None); throw; }
+        try { paid = await pay(total, installment, sale); }
+        catch (Exception) { paid = NiceSale.Unclear(); }
+        if (paid.Uncertain)
+        {
+            Log.Warn($"[통합플랫폼] 결제 응답 미확인. 거래번호 {trsNo} 대조 필요");
+            return new JsonObject { ["receiptNo"] = trsNo, ["saved"] = false, ["printed"] = false, ["paymentUnknown"] = true };
+        }
         if (!paid.Approved) { await CancelPendingAsync(CancellationToken.None); throw new KioskException(paid.Message ?? "카드 결제가 승인되지 않았어요."); }
 
         Dictionary<string, string?> appr;
@@ -491,6 +516,12 @@ public sealed class YouthPlatform(KioskConfig.PlatformPart p)
                 ["approvedAt"] = Stamp(appr["approval_date"], appr["approval_time"]), ["terminalId"] = appr["terminal_id"], ["amount"] = total,
             },
         };
+        if (sale != null)
+        {
+            receipt["vat"] = sale.Vat;
+            receipt["taxFree"] = sale.Exempt;
+            receipt["supply"] = total - sale.Exempt - sale.Vat;
+        }
         // 화면에서 계산한 품목 (플랫폼 영수증 내용을 못 받으면 이것으로)
         var lines2 = new JsonArray();
         for (var i = 0; i < items.Count; i++)
@@ -652,7 +683,7 @@ public sealed class YouthPlatform(KioskConfig.PlatformPart p)
             token = null;
             var name = S((Rows(await Get("center/name", new Dictionary<string, string?> { ["Center_ID"] = Center }, ct)).FirstOrDefault())?["Corp_Name"]);
             var sys = Rows(await Get("system_setting", new Dictionary<string, string?> { ["Center_ID"] = Center }, ct)).FirstOrDefault();
-            return new TestResult(true, $"통합플랫폼에 로그인했어요: {(name.Length > 0 ? name : "센터 " + Center)} (VAN {S(sys?["Van_Gubun"])} · 단말기 {S(sys?["Terminal_ID1"])}){(p.Write ? "" : " · 저장은 꺼져 있어요(읽기만)")}");
+            return new TestResult(true, $"통합플랫폼에 로그인했어요: {(name.Length > 0 ? name : "센터 " + Center)} (VAN {S(sys?["Van_Gubun"])} · 단말기 {(string.IsNullOrWhiteSpace(S(sys?["Terminal_ID1"])) ? "미등록" : "등록됨")}){(p.Write ? "" : " · 저장은 꺼져 있어요(읽기만)")}");
         }
         catch (PlatformException ex) { return new TestResult(false, $"통합플랫폼이 거절했어요: {ex.Message}"); }
         catch (KioskException ex) { return new TestResult(false, LastError != null ? $"통합플랫폼에 연결하지 못했어요: {LastError}" : ex.Message); }

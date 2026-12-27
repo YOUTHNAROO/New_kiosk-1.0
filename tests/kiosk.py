@@ -28,13 +28,13 @@ with sync_playwright() as p:
  page.goto(Path('kiosk.html').resolve().as_uri(),wait_until='networkidle')
  page.evaluate('''() => {
    KioskKit.native.available = true;
-   window.periodTest = (visible, open, startDay, limit=60) => {
+   window.periodTest = (visible, open, startDay, limit=60, card='agent') => {
      KioskKit.native.call = async cmd => {
        if(cmd !== 'platform.info') return {};
        if(visible === null) throw new Error('offline');
        return {retake:{visible,open,startDay,endDay:25,validSeconds:limit},holiday:false,serverTime:'2026-10-21T12:00:00',notices:[]};
      };
-     KioskRuntime.apply({platformConfigured:true,member:{mode:'platform',platform:{write:true}},card:{mode:'agent'}});
+     KioskRuntime.apply({platformConfigured:true,member:{mode:'platform',platform:{write:true}},card:{mode:card}});
    };
  }''')
  menu=page.locator('.kk-tile[data-service=retake]')
@@ -45,6 +45,14 @@ with sync_playwright() as p:
  expect(menu).to_contain_text('재접수 중')
  expect(fixed).to_have_count(1)
  snap('retake-window')
+ page.evaluate("periodTest(true,true,20,60,'niceVcat')")
+ expect(menu).to_contain_text('재접수 중')
+ page.keyboard.press('ArrowDown')
+ expect(page.locator('.kk-tile:focus')).to_have_count(1)
+ initial=page.locator('.kk-tile:focus').get_attribute('data-service')
+ page.keyboard.press('ArrowDown')
+ assert page.locator('.kk-tile:focus').get_attribute('data-service')!=initial
+ print('VCAT retake visibility and keypad navigation OK')
  page.evaluate("periodTest(true,false,21)")
  expect(menu).to_contain_text('접수 시간 안내')
  expect(fixed).to_have_count(0)

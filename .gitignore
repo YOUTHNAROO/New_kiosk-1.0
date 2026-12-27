@@ -19,3 +19,12 @@ server/data/
 renderer/node_modules/
 windows/dist-web/
 windows/dist-app/
+
+# Per-device secrets, vendor runtime and transaction records
+[Gg][Yy][Mm][Uu][Ss].[Ii][Nn][Ii]
+timecheck.ini
+KioskBrowser_*.txt
+REST_*.txt
+NVCAT.dll
+kiosk-settings.json
+payments.json

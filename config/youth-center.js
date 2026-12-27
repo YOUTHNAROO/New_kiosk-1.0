@@ -40,7 +40,7 @@
   /* 주차관제 시스템이 입차 사진을 주면 함께 보여 줌 (관리자 화면 '주차 등록 > 입차 사진 보여 주기') */
   const showPhoto = () => (S().parking || {}).showImage !== false;
 
-  const payments = () => platformOn() && platformWrite() && S().card.mode === 'agent' ? PAYMENTS : [];
+  const payments = () => platformOn() && platformWrite() && ['agent', 'niceVcat'].includes(S().card.mode) ? PAYMENTS : [];
   const paidByCard = (c) => !!(c.data.payment && c.data.payment.id !== 'desk' && c.data.quote && c.data.quote.total > 0);
   /* 서울시 청소년시설 통합플랫폼(기존 짐어스 키오스크와 같은 DB) 연동 */
   const platformOn = () => (S().member || {}).mode === 'platform';
@@ -543,9 +543,9 @@
           },
           {
             type: 'result', tone: 'info', title: (c) => c.data.receipt.saved ? '재수강 신청을 마쳤어요' : '안내데스크에서 확인해 주세요',
-            message: (c) => (!c.data.receipt.saved ? '등록 결과를 확인하지 못했어요. 다시 결제하지 마시고 직원에게 접수번호를 알려 주세요.' : c.data.receipt.printed ? '영수증을 챙겨 주세요.' : '영수증이 필요하시면 안내데스크에 문의해 주세요.'),
+            message: (c) => (c.data.receipt.paymentUnknown ? '승인 여부를 확인할 수 없어요. 재결제하지 말고 직원에게 접수번호를 알려 주세요.' : !c.data.receipt.saved ? '등록 결과를 확인하지 못했어요. 다시 결제하지 마시고 직원에게 접수번호를 알려 주세요.' : c.data.receipt.printed ? '영수증을 챙겨 주세요.' : '영수증이 필요하시면 안내데스크에 문의해 주세요.'),
             rows: (c) => [['접수번호', c.data.receipt.receiptNo], ['강좌', c.data.quote.items.length > 1 ? `${c.data.quote.items[0].name} 외 ${c.data.quote.items.length - 1}건` : c.data.quote.items[0].name],
-              ['결제', c.data.quote.total === 0 ? '무료' : `${won(c.data.quote.total)} 결제 완료`]],
+              ['결제', c.data.receipt.paymentUnknown ? '승인 확인 필요' : c.data.quote.total === 0 ? '무료' : `${won(c.data.quote.total)} 결제 완료`]],
           },
         ],
       },

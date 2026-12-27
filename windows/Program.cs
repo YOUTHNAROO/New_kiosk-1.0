@@ -37,6 +37,19 @@ internal static class Program
         };
 
         ApplicationConfiguration.Initialize();
+        if (args.Contains("--import-gymus"))
+        {
+            try
+            {
+                if (GymusImport.Choose(null, new ConfigStore(settings)) == null) return;
+            }
+            catch (Exception ex)
+            {
+                MessageBox.Show(ex is KioskException ? ex.Message : "설정을 가져오지 못했습니다. 파일과 저장 권한을 확인해 주세요.", "Gymus");
+                return;
+            }
+            startArgs = startArgs.Where(a => a != "--import-gymus").ToArray();
+        }
         Application.Run(new MainForm(settings));
     }
 

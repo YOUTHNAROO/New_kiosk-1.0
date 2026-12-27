@@ -42,7 +42,7 @@
       // 콤마·활동실 이용 제한: 사유 목록 + 막아 둔 시간 { id, target: 'comma'|'room', roomId, roomName, from, to('' = 다시 풀 때까지), reason, by, createdAt }
       access: { reasons: ['교실 공사중', '대관중', '사용중지', '시설 점검', '행사 준비'], blocks: [] },
       comma: { survey: defaultSurvey(), maxAge: 24 }, // maxAge: 콤마 회원가입 나이 상한 (만 나이)
-      card: { mode: 'off', agentUrl: 'http://127.0.0.1:8090', van: 'KICC', vanOther: '', terminalId: '' },
+      card: { mode: 'off', agentUrl: 'http://127.0.0.1:8090', van: 'KICC', vanOther: '', terminalId: '', readerPort: 'COM5', readerBaud: 9600, vatPolicy: 'server' },
       parking: { mode: 'off', apiUrl: '', apiKey: '', memberMinutes: 120, showImage: true, feeText: '무료 시간이 지나면 10분마다 500원이 붙어요.' },
       staffCall: { enabled: true, url: '', message: '키오스크에서 직원을 호출했어요' },
     };
@@ -340,7 +340,7 @@
     };
     a.reEnroll = async (x) => {
       if (!platformOn() || !platformWrite() || !isPlatformMember(x.member)) return unavailable();
-      if (x.quote.total > 0 && (!x.payment || modeOf('card') !== 'agent')) return unavailable();
+      if (x.quote.total > 0 && (!x.payment || !['agent', 'niceVcat'].includes(modeOf('card')))) return unavailable();
       return viaApp('platform.retakePay', { member: { id: x.member.id, name: x.member.name }, expectedTotal: x.quote.total,
         items: x.programs.map((p) => ({ id: p.id, name: p.name, raw: p.raw, months: x.months })),
         installment: x.installment || 0, methodTitle: x.payment?.title }, 195000);
@@ -362,7 +362,7 @@
     const paired = server.url && KK.settings.serverConfigured === true;
     const api = member.mode === 'api' && member.apiUrl;
     const ready = {
-      retake: platform && member.platform.write && KK.settings.card.mode === 'agent' && KK.settings.card.agentUrl,
+      retake: platform && member.platform.write && (KK.settings.card.mode === 'niceVcat' || (KK.settings.card.mode === 'agent' && KK.settings.card.agentUrl)),
       refund: platform && (member.platform.write || paired),
       mcard: api,
       parking: (api || platform) && parking.mode === 'api' && parking.apiUrl,

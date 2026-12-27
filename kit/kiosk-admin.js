@@ -22,8 +22,8 @@
       { key: 'kiosk.location', label: '설치 위치', type: 'text', placeholder: '예: 1층 로비' },
       { key: 'kiosk.name', label: '키오스크 이름', type: 'text', help: '관리 웹 목록과 직원 호출 알림에 나오는 이름이에요.' },
       { key: 'kiosk.id', eng: true, label: '키오스크 ID', type: 'text', help: '관리 웹에서 이 키오스크를 구분해요. 영문·숫자·-만 쓰고 키오스크마다 달라야 해요.' },
-      { key: 'screen.idleSeconds', eng: true, label: '입력이 없으면 처음 화면으로 (초)', type: 'number', digits: 3, help: '30–600초. 개인정보 보호를 위해 90초를 권장해요.' },
-      { key: 'screen.resultSeconds', eng: true, label: '완료 화면에서 처음 화면으로 (초)', type: 'number', digits: 2, help: '5–60초. 기본 15초.' },
+      { key: 'screen.idleSeconds', eng: true, label: '입력이 없으면 처음 화면으로 (초)', type: 'number', digits: 3, help: '20–600초. 개인정보 보호를 위해 90초를 권장해요.' },
+      { key: 'screen.resultSeconds', eng: true, label: '완료 화면에서 처음 화면으로 (초)', type: 'number', digits: 2, help: '3–60초. 기본 15초.' },
     ] },
     { id: 'menus', icon: 'grid', title: '메뉴 켜기·끄기', desc: '끈 메뉴는 처음 화면에서 빠지고 나머지 메뉴가 칸을 채워요.', menus: true },
     { id: 'server', eng: true, icon: 'gear', title: '관리 서버', desc: '광고·업데이트·환불 신청·직원 호출을 주고받는 센터 관리 서버예요.', fields: [
@@ -34,10 +34,10 @@
       { key: 'member.mode', label: '연동 방식', type: 'choice', options: [['platform', '통합플랫폼 (기존 키오스크와 같은 DB)'], ['api', '회원관리 API'], ['off', '사용 안 함']], help: '통합플랫폼: 서울시 청소년시설 통합플랫폼(짐어스) — 기존 키오스크가 쓰던 회원·수강·결제 DB예요. 회원증이 있는지·쓸 수 있는지(활성)는 회원 시스템이 확인해요. 사용 안 함이면 휴대폰 번호로 회원을 찾지 않고, 콤마는 가입·간편비밀번호 없이 방명록만 써요.' },
       { key: 'member.apiUrl', label: 'API 주소', type: 'text', placeholder: 'https://member.example.or.kr/api', showIf: (s) => s.member.mode === 'api' },
       { key: 'member.apiKey', label: 'API 인증 키', type: 'secret', showIf: (s) => s.member.mode === 'api' },
-      { key: 'member.platform.url', label: '통합플랫폼 주소', type: 'text', placeholder: 'http://platform.youth.seoul.kr', showIf: (s) => s.member.mode === 'platform', help: '기존 키오스크 Gymus.ini [SERVER] IP 값이에요 (BASE64를 푼 주소).' },
+      { key: 'member.platform.url', label: '통합플랫폼 주소', type: 'text', placeholder: 'http://platform.youth.seoul.kr', showIf: (s) => s.member.mode === 'platform', help: '기존 주소가 HTTP이면 기관의 보호 회선에서만 사용하세요.' },
       { key: 'member.platform.basePath', label: 'API 경로', type: 'text', placeholder: '/be.asp/ty.youth', showIf: (s) => s.member.mode === 'platform' },
       { key: 'member.platform.centerId', label: '센터 ID', type: 'text', numeric: true, digits: 6, showIf: (s) => s.member.mode === 'platform', help: '시립마포청소년센터는 116이에요.' },
-      { key: 'member.platform.apiKey', label: 'API 키', type: 'secret', kbd: 'en', showIf: (s) => s.member.mode === 'platform', help: '기존 키오스크 Gymus.ini [SERVER] API_KEY 값 (BASE64를 푼 글자)이에요.' },
+      { key: 'member.platform.apiKey', label: 'API 키', type: 'secret', kbd: 'en', showIf: (s) => s.member.mode === 'platform', help: '데이터 · 설정에서 Gymus.ini를 가져올 수 있어요. 주소나 센터를 바꿀 때는 키를 다시 등록하세요.' },
       { key: 'member.platform.write', label: '플랫폼에 저장 (결제·환불 신청·입장 기록)', type: 'toggle', showIf: (s) => s.member.mode === 'platform', help: '끄면 회원·강좌·공지만 읽고, 카드 결제는 숨겨요(안내데스크 문의). 업체(짐어스)와 저장 형식을 확인한 뒤 켜 주세요.' },
       { key: 'member.platform.spaceComma', label: '자유공간 상품 코드 · 콤마', type: 'text', numeric: true, digits: 20, showIf: (s) => s.member.mode === 'platform' },
       { key: 'member.platform.spaceRental', label: '자유공간 상품 코드 · 공간대여', type: 'text', numeric: true, digits: 20, showIf: (s) => s.member.mode === 'platform' },
@@ -71,7 +71,8 @@
       { key: 'printer.business.tel', label: '영수증 · 전화', type: 'text', kbd: 'en', showIf: (s) => s.printer.enabled },
     ], test: { target: 'printer', label: '테스트 출력' }, custom: 'receiptPreview' },
     { id: 'card', icon: 'card', title: '카드 결제기', desc: '재수강 수강료를 받는 카드 결제기예요. 결제 대행사(VAN) 프로그램과 연결해요.', fields: [
-      { key: 'card.mode', eng: true, label: '연결 방식', type: 'choice', options: [['agent', '결제 에이전트'], ['off', '사용 안 함']], help: '사용 안 함이면 결제 방법에서 카드·지역화폐 카드가 사라져요.' },
+      { key: 'card.mode', eng: true, label: '연결 방식', type: 'choice', options: [['niceVcat', 'NICE VCAT (이 PC)'], ['agent', '결제 에이전트'], ['off', '사용 안 함']], help: '사용 안 함이면 결제 방법에서 카드·지역화폐 카드가 사라져요.' },
+      { key: 'card.vatPolicy', eng: true, label: 'NICE 부가세', type: 'choice', options: [['server', '플랫폼 금액만 사용'], ['item', '누락 시 강좌별 내세 계산']], showIf: (s) => s.card.mode === 'niceVcat', help: '기관과 VAN사가 확인한 방식만 사용하세요. VCAT에서 HTTP 9188과 리더 포트를 확인하세요.' },
       { key: 'card.agentUrl', eng: true, label: '결제 에이전트 주소', type: 'text', placeholder: 'http://127.0.0.1:8090', showIf: (s) => s.card.mode === 'agent' },
       { key: 'card.van', eng: true, label: 'VAN사', type: 'choice', showIf: (s) => s.card.mode === 'agent',
         options: [['KICC', '한국정보통신(KICC)'], ['NICE', 'NICE정보통신'], ['KIS', 'KIS정보통신'], ['KSNET', 'KSNET'], ['SMARTRO', '스마트로'], ['KOCES', '코세스(KOCES)'], ['JTNET', 'JTNet'], ['DAOU', '다우데이타'], ['ETC', '기타']] },
@@ -112,9 +113,10 @@
     if (!/^[A-Za-z0-9-]{2,32}$/.test(s.kiosk.id || '')) return ['basic', '키오스크 ID는 영문·숫자·-로 2–32자예요.'];
     if (!String(s.kiosk.location || '').trim()) return ['basic', '설치 위치를 적어 주세요.'];
     const idle = Number(s.screen.idleSeconds);
-    if (!(idle >= 30 && idle <= 600)) return ['basic', '처음 화면으로 돌아가는 시간은 30–600초로 정해 주세요.'];
-    { const r = Number(s.screen.resultSeconds == null ? 15 : s.screen.resultSeconds); if (!(r >= 5 && r <= 60)) return ['basic', '완료 화면 시간은 5–60초로 정해 주세요.']; }
+    if (!(idle >= 20 && idle <= 600)) return ['basic', '처음 화면으로 돌아가는 시간은 20–600초로 정해 주세요.'];
+    { const r = Number(s.screen.resultSeconds == null ? 15 : s.screen.resultSeconds); if (!(r >= 3 && r <= 60)) return ['basic', '완료 화면 시간은 3–60초로 정해 주세요.']; }
     if (!url(s.server.url)) return ['server', '관리 서버의 HTTPS 주소를 확인하세요.'];
+    if (s.card.mode === 'niceVcat') s.card.van = 'NICE';
     if (s.card.mode === 'agent' && (!s.card.agentUrl || !url(s.card.agentUrl))) return ['card', '결제 에이전트 주소를 http:// 로 적어 주세요.'];
     if (s.parking.mode === 'api' && (!s.parking.apiUrl || !url(s.parking.apiUrl))) return ['parking', '주차관제 API 주소를 http:// 로 적어 주세요.'];
     { const m = Number(s.parking.memberMinutes); if (!(m >= 10 && m <= 1440)) return ['parking', '회원 무료 주차 시간은 10–1440분으로 적어 주세요.']; }
@@ -696,7 +698,7 @@
           h('button', { class: 'kk-btn kk-btn--ghost', onclick: () => { payments = null; render(); } }, icon('refresh'), '새로고침'),
           h('span', { class: 'kka-result' }, `${payments.length}건`)),
         payments.length ? payments.map((p) => {
-          const st = ST[p.status] || ST.approved;
+          const st = p.cancelPending ? ['취소 상태 확인 필요', 'rejected'] : ST[p.status] || ST.approved;
           return h('div', { class: 'kka-card kka-refund' },
             h('strong', null, `${p.item || '-'} · ${won(p.amount)}`),
             h('span', null, h('span', { class: 'kka-pill kka-pill--' + st[1] }, st[0]),
@@ -706,7 +708,7 @@
               p.cancelledAt ? `취소 ${fmtTime(p.cancelledAt)}` : null, p.memberSyncMessage && (p.memberSync === 'failed' || p.memberSync === 'manual') ? p.memberSyncMessage : null].filter(Boolean).join(' · ')),
             h('div', { class: 'kka-actions', style: 'grid-column: 1 / -1' },
               p.receipt && (KK.native && KK.native.available) ? h('button', { class: 'kk-btn kk-btn--secondary', onclick: () => reprint(p) }, icon('printer'), '영수증 다시 출력') : null,
-              p.status === 'approved' ? h('button', { class: 'kk-btn kk-btn--danger', onclick: () => cancel(p) }, '결제 취소')
+              p.status === 'approved' && !p.cancelPending ? h('button', { class: 'kk-btn kk-btn--danger', onclick: () => cancel(p) }, '결제 취소')
                 : p.memberSync === 'failed' ? h('button', { class: 'kk-btn kk-btn--secondary', onclick: () => resync(p) }, '회원관리 시스템에 다시 알리기') : null));
         }) : h('div', { class: 'kka-empty' }, '아직 이 키오스크에서 받은 카드 결제가 없어요.'));
     }

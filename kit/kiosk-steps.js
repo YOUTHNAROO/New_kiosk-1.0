@@ -480,7 +480,7 @@
       const k = api.kiosk;
       k.state.screen = 'result';
       const tone = val(step.tone, ctx) || 'success';
-      let left = k.opts.resultSeconds;
+      let left = ctx.data.receipt?.saved === false ? Math.max(20, k.opts.resultSeconds) : k.opts.resultSeconds;
       const label = h('span', null, `처음으로 (${left})`);
       const t = setInterval(() => { left -= 1; label.textContent = `처음으로 (${left})`; if (left <= 0) k.home(); }, 1000);
       k._timers.add(t);

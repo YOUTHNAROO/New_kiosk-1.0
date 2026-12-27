@@ -33,6 +33,7 @@ public sealed class PaymentRow
     public string? ReceiptNo { get; set; }
     /// <summary>통합플랫폼(짐어스) 결제 — 취소하면 짐어스 관리 프로그램에서도 등록을 취소해야 함</summary>
     public bool Platform { get; set; }
+    public bool CancelPending { get; set; }
     public bool? PlatformSaved { get; set; }
     /// <summary>결제 취소를 회원 시스템에 알린 결과: done · failed · off · manual(통합플랫폼은 직접 취소)</summary>
     public string? MemberSync { get; set; }
@@ -86,6 +87,7 @@ public static class PaymentsApi
                 r.MemberName = MaskName(J.Clean(J.Str(b["memberName"]), 50));
                 r.ReceiptNo = J.Clean(J.Str(b["receiptNo"]), 64);
                 r.Platform = b["platform"] is JsonValue pv && pv.TryGetValue<bool>(out var pf) && pf;
+                r.CancelPending = status == "approved" && b["cancelPending"] is JsonValue cv && cv.TryGetValue<bool>(out var cp) && cp;
                 r.PlatformSaved = b["platformSaved"] is JsonValue sv && sv.TryGetValue<bool>(out var ps) ? ps : null;
                 r.MemberSync = J.Clean(J.Str(b["memberSync"]), 20);
                 r.MemberSyncMessage = J.Clean(J.Str(b["memberSyncMessage"]), 300);

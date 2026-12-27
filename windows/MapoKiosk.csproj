@@ -9,7 +9,7 @@
     <ImplicitUsings>enable</ImplicitUsings>
     <AssemblyName>MapoKiosk</AssemblyName>
     <RootNamespace>MapoKiosk</RootNamespace>
-    <Version>1.5.1</Version>
+    <Version>1.5.2</Version>
     <Product>시립마포청소년센터 키오스크</Product>
     <ApplicationHighDpiMode>PerMonitorV2</ApplicationHighDpiMode>
     <RuntimeIdentifier>win-x64</RuntimeIdentifier>
@@ -34,6 +34,7 @@
 
   <!-- 화면 파일(상위 폴더의 웹 화면)을 실행 파일 옆 web\ 폴더로 복사 -->
   <ItemGroup>
+    <None Update="Import-Gymus.cmd" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" ExcludeFromSingleFile="true" />
     <None Include="appsettings.json" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" ExcludeFromSingleFile="true" />
     <None Include="..\kiosk.html" Link="web\kiosk.html" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" ExcludeFromSingleFile="true" />
     <None Include="..\kit\**\*" Link="web\kit\%(RecursiveDir)%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" ExcludeFromSingleFile="true" />

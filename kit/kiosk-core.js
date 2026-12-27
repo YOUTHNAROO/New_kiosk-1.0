@@ -74,6 +74,44 @@
         }
       };
       this.root.addEventListener('pointerdown', this._onActivity, true);
+      // Gymus 방향 키패드. Enter는 버튼의 기본 동작으로 한 번만 처리한다.
+      this._onPad = (e) => {
+        if (e.defaultPrevented || e.ctrlKey || e.altKey || e.metaKey || this._inFlight ||
+            !['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown', 'Enter'].includes(e.key) ||
+            e.target.closest?.('input,textarea,select,[contenteditable],.kka,.kka-auth') ||
+            document.querySelector('.kka,.kka-auth') || (e.target !== document.body && !this.root.contains(e.target))) return;
+        if (e.key === 'Enter' && e.repeat) { e.preventDefault(); return; }
+        if (this._warn) { e.preventDefault(); this._resetIdle(); return; }
+        if (this.state.screen === 'flow') this._resetIdle();
+        const area = Array.from(this.root.querySelectorAll('.kk-scrim')).pop() || this.root;
+        if (e.key === 'Enter') { if (!area.contains(e.target)) e.preventDefault(); return; }
+        e.preventDefault();
+        const list = Array.from(area.querySelectorAll('button:enabled')).filter(b =>
+          b.tabIndex >= 0 && b.getClientRects().length && !b.closest('[inert],[hidden],[aria-hidden="true"]') &&
+          getComputedStyle(b).visibility === 'visible');
+        const from = document.activeElement;
+        let next = list.find(b => b.matches('.kk-tile, .kk-step button, .kk-result button')) || list[0];
+        if (list.includes(from)) {
+          const horizontal = ['ArrowLeft', 'ArrowRight'].includes(e.key);
+          const sign = ['ArrowLeft', 'ArrowUp'].includes(e.key) ? -1 : 1;
+          const center = b => {
+            const r = b.getBoundingClientRect(), x = r.x + r.width / 2, y = r.y + r.height / 2;
+            return horizontal ? [x, y] : [y, x];
+          };
+          const [x, y] = center(from);
+          let best = Infinity;
+          next = null;
+          for (const b of list) {
+            const [a, c] = center(b), forward = (a - x) * sign;
+            if (forward < 2) continue;
+            const score = forward + 2.5 * Math.abs(c - y);
+            if (score < best) { best = score; next = b; }
+          }
+        }
+        next?.focus({ preventScroll: true });
+        next?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+      };
+      document.addEventListener('keydown', this._onPad);
       this._clockTimer = setInterval(() => this._tickClock(), 5000);
       if (document.fonts && document.fonts.ready) document.fonts.ready.then(() => this._fitSoon()); // 글꼴이 늦게 오면 다시 맞춤
       this.home();
@@ -534,6 +572,7 @@
       this._leave();
       clearTimeout(this._adTimer);
       clearInterval(this._clockTimer);
+      document.removeEventListener('keydown', this._onPad);
       this.root.removeEventListener('pointerdown', this._onActivity, true);
       this.root.replaceChildren();
       this.emit('destroy');

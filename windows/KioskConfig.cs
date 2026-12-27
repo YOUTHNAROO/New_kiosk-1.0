@@ -1,4 +1,5 @@
 using System.Text.Json;
+using System.Text.Json.Nodes;
 using System.Text.Json.Serialization;
 using System.Text.RegularExpressions;
 
@@ -159,7 +160,10 @@ public sealed class KioskConfig
         public string Van { get; set; } = "KICC";
         public string VanOther { get; set; } = "";
         public string TerminalId { get; set; } = "";
-        /// <summary>false면 재수강 결제 방법에서 '안내데스크에서 결제'를 숨김</summary>
+        // 실제 시리얼 포트 소유자는 NICE VCAT이다.
+        public string ReaderPort { get; set; } = "COM5";
+        public int ReaderBaud { get; set; } = 9600;
+        public string VatPolicy { get; set; } = "server";
     }
     public sealed class ParkingPart
     {
@@ -211,7 +215,9 @@ public sealed class KioskConfig
         if (string.IsNullOrEmpty(Member.ApiKey)) Member.ApiKey = current.Member.ApiKey;
         if (string.IsNullOrEmpty(GroupDb.ApiKey)) GroupDb.ApiKey = current.GroupDb.ApiKey;
         Member.Platform ??= new();
-        if (string.IsNullOrEmpty(Member.Platform.ApiKey)) Member.Platform.ApiKey = current.Member.Platform?.ApiKey ?? "";
+        if (string.IsNullOrEmpty(Member.Platform.ApiKey) && current.Member.Platform is { } previous &&
+            Member.Platform.Url == previous.Url && Member.Platform.BasePath == previous.BasePath && Member.Platform.CenterId == previous.CenterId)
+            Member.Platform.ApiKey = previous.ApiKey;
     }
 
     /// <summary>결제 대행사 이름 (결제 에이전트에 보낼 값)</summary>
@@ -228,15 +234,22 @@ public sealed class KioskConfig
         static bool Url(string v) => string.IsNullOrWhiteSpace(v) || Regex.IsMatch(v, @"^https?://\S+$", RegexOptions.IgnoreCase);
         if (!Regex.IsMatch(Kiosk.Id ?? "", "^[A-Za-z0-9-]{2,32}$")) return "키오스크 ID는 영문·숫자·-로 2–32자예요.";
         if (string.IsNullOrWhiteSpace(Kiosk.Location)) return "설치 위치를 적어 주세요.";
-        if (Screen.IdleSeconds is < 30 or > 600) return "처음 화면으로 돌아가는 시간은 30–600초로 정해 주세요.";
+        if (Screen.IdleSeconds is < 20 or > 600) return "처음 화면으로 돌아가는 시간은 20–600초로 정해 주세요.";
         if (!string.IsNullOrEmpty(Screen.AdminPin) && (Screen.AdminPin is "0000" or "1357" || !Regex.IsMatch(Screen.AdminPin, @"^[0-9]{4}$"))) return "관리자 PIN은 0000과 1357을 제외한 숫자 4자리예요.";
-        if (Screen.ResultSeconds is < 5 or > 60) return "완료 화면은 5~60초로 설정해 주세요.";
-        if (Card.Mode is not ("agent" or "off") || Parking.Mode is not ("api" or "off") ||
+        if (Screen.ResultSeconds is < 3 or > 60) return "완료 화면은 3~60초로 설정해 주세요.";
+        if (Card.Mode is not ("agent" or "niceVcat" or "off") || Parking.Mode is not ("api" or "off") ||
             GroupDb.Mode is not ("api" or "off") || MemberCard.Mode is not ("reader" or "off"))
             return "지원하지 않는 기기 연동 방식이에요.";
         if (!string.IsNullOrWhiteSpace(Server.Url) && !ServerClient.Trusted(Server.Url))
             return "관리 서버는 HTTPS 주소를 사용해 주세요. 같은 PC에서만 HTTP를 쓸 수 있어요.";
         if (!Url(Server.Url) || !Url(StaffCall.Url)) return "주소는 http:// 로 시작해야 해요.";
+        if (Card.Mode == "niceVcat" && (Card.VatPolicy is not ("server" or "item") || Card.Van != "NICE" || !Regex.IsMatch(Card.ReaderPort ?? "", @"^COM[1-9][0-9]{0,2}$") || !Bauds.Contains(Card.ReaderBaud)))
+            return "NICE VCAT와 연결할 카드 리더 설정을 확인해 주세요.";
+        var ports = new List<string>();
+        if (MemberCard.Mode == "reader" && MemberCard.Input == "serial") ports.Add(MemberCard.Port);
+        if (Printer.Enabled && Printer.Connection == "serial") ports.Add(Printer.Port);
+        if (Card.Mode == "niceVcat") ports.Add(Card.ReaderPort!);
+        if (ports.Distinct(StringComparer.OrdinalIgnoreCase).Count() != ports.Count) return "장치별로 다른 COM 포트를 지정해 주세요.";
         if (Card.Mode == "agent" && (string.IsNullOrWhiteSpace(Card.AgentUrl) || !Url(Card.AgentUrl))) return "결제 에이전트 주소를 http:// 로 적어 주세요.";
         if (Parking.Mode == "api" && (string.IsNullOrWhiteSpace(Parking.ApiUrl) || !Url(Parking.ApiUrl))) return "주차관제 API 주소를 http:// 로 적어 주세요.";
         if (Printer.PaperWidth is not (58 or 80)) return "용지 폭은 58mm 또는 80mm예요.";
@@ -311,7 +324,16 @@ public sealed class ConfigStore
     public ConfigStore(KioskSettings app)
     {
         KioskConfig? loaded = null;
-        try { if (File.Exists(FilePath)) loaded = JsonSerializer.Deserialize<KioskConfig>(File.ReadAllText(FilePath), KioskConfig.Json); }
+        string? protectedKey = null;
+        try
+        {
+            if (File.Exists(FilePath))
+            {
+                var disk = JsonNode.Parse(File.ReadAllText(FilePath));
+                loaded = disk?.Deserialize<KioskConfig>(KioskConfig.Json);
+                protectedKey = (string?)disk?["localPlatformKey"];
+            }
+        }
         catch (Exception ex) { Log.Error("kiosk-settings.json을 읽지 못해 기본값으로 시작합니다", ex); }
         if (loaded == null)
         {
@@ -326,7 +348,13 @@ public sealed class ConfigStore
         if (loaded.Member.Mode is not ("platform" or "api")) loaded.Member.Mode = "off";
         if (loaded.MemberCard.Mode != "reader") loaded.MemberCard.Mode = "off";
         if (loaded.GroupDb.Mode != "api") loaded.GroupDb.Mode = "off";
-        if (loaded.Card.Mode != "agent") loaded.Card.Mode = "off";
+        loaded.Member.Platform ??= new();
+        if (!string.IsNullOrEmpty(protectedKey))
+        {
+            loaded.Member.Platform.ApiKey = LocalPlatformKey.Restore(protectedKey);
+            if (loaded.Member.Platform.ApiKey.Length == 0) loaded.Member.Platform.Write = false;
+        }
+        if (loaded.Card.Mode is not ("agent" or "niceVcat")) loaded.Card.Mode = "off";
         if (loaded.Parking.Mode != "api") loaded.Parking.Mode = "off";
         if (loaded.Screen.AdminPin is "" or "1357" or "0000") loaded.Screen.AdminPin = app.AdminPin;
         if (ServerClient.Trusted(app.ServerUrl) && app.DeviceKey.Length >= 24)
@@ -377,7 +405,11 @@ public sealed class ConfigStore
     {
         Directory.CreateDirectory(KioskSettings.DataDir);
         var tmp = FilePath + ".tmp";
-        File.WriteAllText(tmp, JsonSerializer.Serialize(c, KioskConfig.Json));
+        var disk = c.Clone();
+        disk.Member.Platform.ApiKey = "";
+        var json = JsonSerializer.SerializeToNode(disk, KioskConfig.Json)!.AsObject();
+        json["localPlatformKey"] = LocalPlatformKey.Protect(c.Member.Platform.ApiKey ?? "");
+        File.WriteAllText(tmp, json.ToJsonString(KioskConfig.Json));
         File.Move(tmp, FilePath, overwrite: true);
     }
 }

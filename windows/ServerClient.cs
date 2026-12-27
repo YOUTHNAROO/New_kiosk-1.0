@@ -125,12 +125,18 @@ public sealed partial class ServerClient : IDisposable
             if (string.IsNullOrWhiteSpace(c.Server.Url)) { Status = "연결 안 함 (서버 주소 없음)"; return; }
 
             if(!Trusted(c.Server.Url)) throw new KioskException("관리 서버 HTTPS 주소를 확인하세요.");
+            var local = devices();
+            if (Screen == "home" && local.Payment is NiceVcat vcat)
+            {
+                await vcat.TestAsync(CancellationToken.None);
+                if (!ReferenceEquals(c, cfg.Current)) return;
+            }
             var body = new
             {
                 kioskId = c.Kiosk.Id, name = c.Kiosk.Name, location = c.Kiosk.Location,
                 appVersion = AppVersion, webVersion = CurrentWeb().Version,
                 screen = Screen, updateStatus = report, uptimeSec = (int)(DateTime.Now - started).TotalSeconds,
-                devices = devices().Status(c),
+                devices = local.Status(c),
                 settings = c.Masked(),
             };
             using var req = new HttpRequestMessage(HttpMethod.Post, c.Server.Url.TrimEnd('/') + "/api/kiosk/heartbeat")

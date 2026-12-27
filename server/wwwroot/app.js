@@ -807,7 +807,7 @@ const DEFAULT_SETTINGS = {
   revision: 0,
   kiosk: { id: '', name: '', location: '' },
   server: { url: '', deviceKey: '' },
-  screen: { idleSeconds: 90, adminPin: '' },
+  screen: { idleSeconds: 90, resultSeconds: 15, adminPin: '' },
   printer: { enabled: true, connection: 'driver', name: '', port: 'COM1', baud: 115200, feedLines: 4, paperWidth: 80, footer: '시립마포청소년센터', logo: true, business: { name: '시립마포청소년센터', number: '105-82-16725', ceo: '하중래', address: '서울 마포구 월드컵로 212 (성산동 370)', tel: '02-3153-5900' } },
   menus: { retake: true, refund: true, mcard: true, parking: true, comma: true, facility: true },
   member: { mode: 'off', apiUrl: '', apiKey: '', platform: { url: 'http://platform.youth.seoul.kr', basePath: '/be.asp/ty.youth', centerId: '116', apiKey: '', userId: 'KIOSK', ip: '', write: false, postJson: false, tokenMinutes: 30, limitRetake: false, retakeFrom: 1, retakeTo: 31, spaceComma: '90000000878', spaceRental: '90000000879', spaceGroup: '90000000880' } },
@@ -817,7 +817,7 @@ const DEFAULT_SETTINGS = {
   staffQr: { codes: [] },
   access: { reasons: ['교실 공사중', '대관중', '사용중지', '시설 점검', '행사 준비'], blocks: [] },
   memberCard: { mode: 'off', input: 'keyboard', port: 'COM2', baud: 9600 },
-  card: { mode: 'off', agentUrl: 'http://127.0.0.1:8090', van: 'KICC', vanOther: '', terminalId: '' },
+  card: { mode: 'off', agentUrl: 'http://127.0.0.1:8090', van: 'KICC', vanOther: '', terminalId: '', readerPort: 'COM5', readerBaud: 9600, vatPolicy: 'server' },
   // 예전 목적별 freeMinutes는 기본값에 넣지 않음 (있으면 그대로 두고 화면에만 안 보임)
   parking: { mode: 'off', apiUrl: '', apiKey: '', memberMinutes: 120, showImage: true, feeText: '무료 시간이 지나면 10분마다 500원이 붙어요.' },
   staffCall: { enabled: true, url: '', message: '키오스크에서 직원을 호출했어요' },
@@ -1497,11 +1497,19 @@ function editKioskSettings(id) {
   const printerConn = sel('printer.connection', [['driver', '윈도우 프린터'], ['serial', '시리얼(COM) 포트']]);
   const printerSerial = [txt('printer.port', { placeholder: 'COM1', pattern: 'COM[0-9]{1,3}', maxlength: 6 }), sel('printer.baud', [['9600', '9600'], ['19200', '19200'], ['38400', '38400'], ['57600', '57600'], ['115200', '115200']], { 'data-type': 'num' }), num('printer.feedLines', { min: 0, max: 20 })];
   const printerSerialRow = h('div', { class: 'grid2', style: 'margin-top:12px' }, field('프린터 포트', printerSerial[0]), field('통신 속도 (bps)', printerSerial[1]), field('자르기 전에 올릴 줄 수', printerSerial[2]));
-  const cardMode = sel('card.mode', [['agent', '결제 에이전트'], ['off', '사용 안 함']]);
+  const cardMode = sel('card.mode', [['niceVcat', 'NICE VCAT (이 PC)'], ['agent', '결제 에이전트'], ['off', '사용 안 함']]);
+  const niceFields = h('div', { class: 'grid2', style: 'grid-column: 1 / -1' },
+    field('NICE 부가세', sel('card.vatPolicy', [['server', '플랫폼 금액만 사용'], ['item', '누락 시 강좌별 내세 계산']]), { hint: '기관과 VAN사가 확인한 방식만 선택하세요.' }),
+    h('p', { class: 'hint' }, 'NICE VCAT에서 HTTP 9188을 켜고 카드 리더 연결을 확인합니다. 플랫폼에서 단말기 번호를 조회합니다.'),
+    field('VCAT 담당 포트', txt('card.readerPort', { pattern:'COM[1-9][0-9]{0,2}' }), { hint:'VCAT에 설정된 실제 포트를 기록합니다.' }),
+    field('VCAT 통신 속도', sel('card.readerBaud', [9600,19200,38400,57600,115200].map(n=>[String(n),String(n)]), {'data-type':'num'})));
   const vanSel = sel('card.van', VANS);
   const vanOther = txt('card.vanOther', { maxlength: 50, placeholder: 'VAN사 이름' });
   const vanOtherField = field('기타 VAN사 이름', vanOther);
   const cardFields = [txt('card.agentUrl', { placeholder: 'http://127.0.0.1:8090' }), vanSel, txt('card.terminalId'), vanOther];
+  const agentFields = h('div', { class:'grid2', style:'grid-column: 1 / -1' },
+    field('에이전트 주소', cardFields[0]), field('VAN사', vanSel),
+    field('단말기 번호', cardFields[2]), vanOtherField);
   const limitRetake = switchBox('이 기기에서 표시 기간 더 좁히기', base.member.platform.limitRetake, { name: 'member.platform.limitRetake' });
   const retakeDays = h('div', { class: 'grid2', style: 'margin-top:12px' },
     field('매월 시작일', num('member.platform.retakeFrom', { min: 1, max: 31 })),
@@ -1526,7 +1534,7 @@ function editKioskSettings(id) {
   const pfBox = h('div', null,
     h('div', { class: 'grid2', style: 'margin-top:12px' },
       field('통합플랫폼 주소', pf.url), field('API 경로', pf.basePath), field('센터 ID', pf.centerId, { hint: '시립마포청소년센터 116' }),
-      field('API 키 (새 값만)', pf.apiKey, { hint: '기존 키오스크 Gymus.ini [SERVER] API_KEY (BASE64를 푼 글자). 비워 두면 그대로 써요.' })),
+      field('API 키 (새 값만)', pf.apiKey, { hint: (k.settings?.platformConfigured === true ? '기기에 키 등록됨. ' : '키 등록 여부를 기기에서 확인하세요. ') + '기존 키는 해당 PC의 엔지니어 설정에서 Gymus.ini로 가져옵니다. 주소나 센터를 바꾸면 키를 다시 등록하세요.' })),
     h('div', { style: 'margin-top:12px' }, pfWrite.el),
     h('p', { class: 'hint' }, '끄면 회원·강좌·공지만 읽고 카드 결제는 숨겨요(안내데스크 문의). 업체(짐어스)와 저장 형식을 확인한 뒤 켜 주세요. 연결 확인은 키오스크 엔지니어 설정 > 회원 정보 연동에서 해요.'),
     h('div', { class: 'grid2', style: 'margin-top:12px' },
@@ -1565,6 +1573,10 @@ function editKioskSettings(id) {
     pfBox.hidden = memberMode.value !== 'platform';
     Object.values(pf).forEach((el) => { el.disabled = memberMode.value !== 'platform'; });
     pfWrite.input.disabled = memberMode.value !== 'platform';
+    niceFields.hidden = cardMode.value !== 'niceVcat';
+    agentFields.hidden = cardMode.value !== 'agent';
+    if (!niceFields.hidden) vanSel.value = 'NICE';
+    niceFields.querySelectorAll('select,input').forEach(el => { el.disabled = niceFields.hidden; });
     cardFields.forEach((el) => { el.disabled = cardMode.value !== 'agent'; });
     vanOtherField.hidden = vanSel.value !== 'ETC';
     vanOther.required = vanSel.value === 'ETC' && cardMode.value === 'agent';
@@ -1635,7 +1647,8 @@ function editKioskSettings(id) {
       field('키오스크 이름', txt('kiosk.name', { required: true, maxlength: 60 }), { required: true }),
       field('설치 위치', txt('kiosk.location', { placeholder: '예: 1층 로비', maxlength: 60 })))),
     fieldset('화면', h('div', { class: 'grid2' },
-      field('무입력 복귀 시간(초)', num('screen.idleSeconds', { min: 30, max: 600 }), { hint: '아무도 누르지 않으면 이 시간 뒤에 처음 화면으로 돌아가요.' }),
+      field('무입력 복귀 시간(초)', num('screen.idleSeconds', { min: 20, max: 600 }), { hint: '아무도 누르지 않으면 이 시간 뒤에 처음 화면으로 돌아가요.' }),
+      field('완료 화면 표시 시간(초)', num('screen.resultSeconds', { min: 3, max: 60 })),
       field('관리자 PIN (새 값만)', secret('screen.adminPin', { inputmode: 'numeric', pattern: '[0-9]{4}', maxlength: 4, title: '숫자 4자리' }), { hint: '숫자 4자리. 비워 두면 지금 PIN을 그대로 써요.' }))),
     fieldset('메뉴 켜기/끄기',
       h('div', { class: 'menu-switches' }, menuSwitches.map((s) => s.el)),
@@ -1686,11 +1699,7 @@ function editKioskSettings(id) {
       field('연동 방식', cardReaderMode),
       cardReaderInputField, ...cardReaderSerialFields)),
     fieldset('카드 결제기', h('div', { class: 'grid2' },
-      field('연결 방식', cardMode),
-      field('에이전트 주소', cardFields[0], { hint: '결제 에이전트일 때만 써요.' }),
-      field('VAN사', vanSel),
-      field('단말기 번호', cardFields[2]),
-      vanOtherField)),
+      field('연결 방식', cardMode), niceFields, agentFields)),
     fieldset('주차 연동', h('div', { class: 'grid2' },
       field('연동 방식', parkMode),
       field('API 주소', parkFields[0], { hint: '주차관제 API일 때만 써요.' }),
@@ -2787,7 +2796,7 @@ async function pagePayments(main, ctx) {
       h('caption', { class: 'sr' }, '결제 목록'),
       h('thead', null, h('tr', null, ['승인 시각', '키오스크', '회원', '내용', '금액', '승인번호 · 거래번호', '상태'].map((t, i) => h('th', { scope: 'col', class: i === 4 ? 'num' : null }, t)))),
       h('tbody', null, rows.map((p) => {
-        const [label, tone] = PAY_STATUS[p.status] || [p.status, 'neutral'];
+        const [label, tone] = p.cancelPending ? ['취소 상태 확인 필요', 'warn'] : PAY_STATUS[p.status] || [p.status, 'neutral'];
         return h('tr', null,
           h('td', { class: 'nowrap' }, fmtDateTime(p.approvedAt || p.receivedAt), p.cancelledAt ? h('span', { class: 'sub' }, `취소 ${fmtDateTime(p.cancelledAt)}`) : null),
           h('td', null, p.kioskName || p.kioskId, p.kioskName ? h('span', { class: 'sub' }, p.kioskId) : null),
