@@ -157,7 +157,7 @@
 ```json
 {
   "kioskId": "KIOSK-01", "name": "1층 로비 키오스크", "location": "1층 로비",
-  "appVersion": "1.6.3", "webVersion": "bundled",
+  "appVersion": "1.6.4", "webVersion": "bundled",
   "screen": "home", "uptimeSec": 3600, "updateStatus": null,
   "devices": { "printer": "ok", "card": "off", "signature": "off", "parking": "off" },
   "settings": { "...KioskSettings, 비밀값은 빈 문자열": "" }
@@ -242,9 +242,9 @@
   "guardianPhone": "",
   "consent": true, "memberId": null, "via": "phone", "cardType": null }
 ```
-- `answers`: 관리자가 편집한 설문(`comma.survey`)의 답 `{ 문항 id: 답 }` — 하나 고르기는 문자열, 여러 개는 배열, 직접 쓰기는 문자열, 고르지 않으면 `null`. "기타"는 `"기타: 쓴 내용"`. 시트·CSV 열은 설문 문항 제목으로 만듦.
+- `answers`: 관리자가 편집한 설문(`comma.survey`)의 답 `{ 문항 id: 답 }` — 하나 고르기는 문자열, 여러 개는 배열, 직접 쓰기는 문자열, 고르지 않으면 `null`. "기타"는 `"기타: 쓴 내용"`. CSV 열은 설문 문항 제목으로 만듦.
 - `want`·`wish`·`day`·`rental`: 예전 고정 설문 필드. 설문 문항 id가 같으면 함께 채워 보냄(이전 버전 호환).
-- `guardianPhone`: 만 `guardian.underAge`세 미만 신규 가입자의 보호자 연락처. 관리 웹·시트에는 보이되 키오스크 화면의 '내 정보'에는 보이지 않음.
+- `guardianPhone`: 만 `guardian.underAge`세 미만 신규 가입자의 보호자 연락처. 관리 웹·CSV에만 보이며 키오스크 화면의 '내 정보'에는 보이지 않음.
 - `phone`: 처음 온 방문자는 누른 번호 전체, 회원은 회원 정보의 번호
 - `via`: `card` · `phone`, `cardType`: `group`(활동단 회원증) · `comma`(콤마 모바일패스) · `null`
 응답 `{ "id": "gb-31" }`. 같은 `kioskId`+`localId`를 다시 보내면 기존 건을 돌려줌(재전송 안전). 서버는 SSE `guestbook`(관리 웹만)을 보내고, 구글 스프레드시트 연동이 켜져 있으면 시트로 넘김(6장).
@@ -316,7 +316,7 @@ data: {"id":"sc-12","ackBy":"안내데스크 김OO","ackAt":"..."}
 | `GET /api/guestbook?from=2026-11-01&to=2026-11-30` | 콤마 방명록 목록 (최신순) |
 | `GET /api/guestbook.csv?from=&to=` | 같은 내용 CSV (엑셀에서 한글 깨지지 않게 UTF-8 BOM) |
 | `GET /api/integrations/google-sheets` · `PUT` | `{ enabled, webAppUrl, token }` — token은 비밀값(빈 문자열이면 그대로). GET 응답에는 `{ enabled, webAppUrl, hasToken, lastSyncAt, lastError, pending }` |
-| `POST /api/integrations/google-sheets/test` | 시트로 시험 한 줄 보내기 → `{ ok, message }` |
+| `POST /api/integrations/google-sheets/test` | 시트에 행을 추가하지 않고 구성 확인 → `{ ok, message }` |
 | `POST /api/integrations/google-sheets/sync` | 밀린 방명록 지금 보내기 |
 
 `Ad` = `{ id, type, url, fileName, width, height, alt, action, duration, startAt, endAt, enabled, targets: [], order, createdAt }`
@@ -329,17 +329,18 @@ data: {"id":"sc-12","ackBy":"안내데스크 김OO","ackAt":"..."}
 | `POST /api/kiosks/{id}/staff-qr` | `{ name, allKiosks? }` → 서버가 `MAPO-STAFF-` + 24자 코드를 만들어 **SHA-256만** 그 키오스크(또는 전체)의 `staffQr.codes`에 저장하고, 코드는 응답으로 한 번만 돌려줌(인쇄용 QR) |
 | `POST /api/kiosks/{id}/test-connection` | `{ kind, apiUrl?, apiKey? }` (`kind`: `member` 회원관리 시스템 · `groupDb` 활동단 회원 DB) → `GET {apiUrl}/health`(`X-Api-Key`, 10초) 결과. 키오스크에 이미 전달된 키는 서버에 남지 않으므로 시험할 때 키를 다시 입력 |
 
+### 당일 수강 취소
+
+관리 서버의 POST /api/gymus/enrollments/cancel은 기기별 Bearer 키, Idempotency-Key와 취소된 원거래를 확인합니다. [요청·응답 규약](docs/용지와-수강취소.md)과 [연동 서버 설정](docs/수강취소-서버.md)을 확인하세요.
+
 ## 6. 구글 스프레드시트 자동 전송 (콤마 방명록)
 
-관리 서버가 새 방명록을 **구글 Apps Script 웹 앱**으로 보내 시트에 한 줄씩 추가합니다 (구글 클라우드 설정·서비스 계정 없이 시트 하나로 끝나는 방식).
+[콤마 통합 방명록](docs/콤마-통합방명록.md)의 Apps Script v3를 사용합니다. Google 폼이 쓰는 원본 탭은 그대로 유지합니다.
 
-- 서버 → 웹 앱: `POST {webAppUrl}` 본문(JSON) `{ "token": "...", "header": [열 이름…], "rows": [[…], …] }`. 응답 `{ "ok": true, "appended": n, "version": 2 }`. 웹 앱은 302로 결과 URL에 보내므로 따라가서(GET) 결과를 읽음.
-- **`Code.gs` 버전 2 필요**: 서버는 보내기 전에 웹 앱 `GET`으로 `version`을 확인하고, 2보다 낮으면 보내지 않고 관리 웹 방명록 화면에 "코드가 예전 버전" 오류를 보여 줌. `server/google-sheets/Code.gs`를 Apps Script에 다시 붙여 넣고 **새 버전으로 배포**해야 함.
-- 열: 타임스탬프, 이름, 성별, 나이, 생년월일, 연락처, 보호자 연락처, 개인정보 동의, 키오스크, 확인 방법, 그다음 **설문 문항마다 한 열**(열 이름 = 문항 제목, 보낼 건들의 문항을 모두 합친 것), 마지막에 방명록 ID.
-- 웹 앱은 첫 줄(열 이름)을 읽어 **이름으로** 칸을 맞춰 씀. 없는 열 이름은 오른쪽 끝에 새로 추가하므로, 설문을 바꿔도 예전 열·줄은 그대로 남음. 문항 제목을 바꾸면 새 답은 새 열로 들어감. 지운 문항의 답은 문항 id가 열 이름이 됨.
-- 웹 앱은 '방명록 ID' 열(이름으로 찾음)에 이미 있는 ID는 건너뜀(재전송해도 중복 없음).
-- 서버는 30초마다 밀린 건을 묶어 보내고, 실패하면 다음에 다시 보냄. 마지막 성공 시각·오류·대기 건수를 관리 웹에 보여 줌.
-- 보유기간: 동의서의 보유기간 1년에 맞춰 서버의 방명록은 1년이 지나면 지움. 시트 쪽 정리는 기관이 직접.
+- 관리 서버는 웹 앱 GET 응답의 service, version, ready를 대조합니다. 전용 토큰과 함께 action=check를 POST하면 행 추가 없이 시트 연결을 확인합니다.
+- action=append는 token, header, rows를 전송합니다. 폼의 기본 9개 열과 방명록 ID, 보드게임 대여 열을 순서대로 보냅니다. 동의가 확인된 기록만 전송합니다.
+- 같은 방명록 ID는 한 번만 저장합니다. 응답의 ok, version, appended, skipped와 순서가 일치하는 ids 전체를 대조한 뒤에만 전송 완료로 기록합니다.
+- 서버는 30초마다 대기 건을 최대 200개씩 묶어 전송합니다. 실패 시 재시도합니다. 서버의 보유기간은 1년이며 시트의 보관과 파기는 기관이 관리합니다.
 
 광고 소재 규격은 **1080 × 490** (센터 홈페이지 배너와 같음). 키오스크는 소재를 자르거나 늘리지 않고(`object-fit: contain`) 원본 비율 그대로 보여 줍니다.
 

@@ -89,6 +89,9 @@ public sealed partial class ServerClient : IDisposable
         catch { return null; }
     }
 
+    internal Task SendCancellationAsync(string receipt) =>
+        Payments?.SyncAsync(Send, cfg.Current.Kiosk.Id, receipt) ?? throw new KioskException("결제 내역을 동기화할 수 없습니다.");
+
     /* ---- HTTP --------------------------------------------------------- */
     Task<HttpResponseMessage> Send(HttpMethod m, string path, object? body)
     {

@@ -63,7 +63,7 @@ public sealed class KioskBridge(MainForm form, CoreWebView2 core, KioskSettings 
 
     async Task<object?> HandleAsync(string cmd, JsonObject a)
     {
-        using var cts = new CancellationTokenSource(TimeSpan.FromMinutes(cmd == "platform.retakePay" ? 8 : 3));
+        using var cts = new CancellationTokenSource(TimeSpan.FromMinutes(cmd == "platform.retakePay" ? 8 : cmd == "payment.cancel" ? 4 : 3));
         var ct = cts.Token;
         var c = cfg.Current;
         if (cmd.StartsWith("engineer.")) return await EngineerAsync(cmd["engineer.".Length..], a, c);
@@ -514,7 +514,7 @@ public sealed class KioskBridge(MainForm form, CoreWebView2 core, KioskSettings 
     {
         var id = (string?)p["id"] ?? "";
         if ((bool?)p["platform"] == true)
-            return await new EnrollmentCancel(payments, Http.Client).SyncAsync(id, c, ct);
+            return await new EnrollmentCancel(payments, Http.Long, server.SendCancellationAsync).SyncAsync(id, c, ct);
         switch (c.Member.Mode)
         {
             case "off":

@@ -143,10 +143,22 @@ public static class GuestbookLogic
 
     static string Iso(DateTimeOffset t) => t.ToString("yyyy-MM-dd'T'HH:mm:sszzz", CultureInfo.InvariantCulture);
 
-    /// <summary>시험 한 줄 (고정 열 + 방명록 ID)</summary>
-    public static SheetTable TestTable(DateTimeOffset now) => new(
-        [.. FixedColumns, IdColumn],
-        [[Iso(now), "(시험) 관리 서버 연결 확인", "", "", "", "", "", "", "관리 웹", "", $"TEST-{now.ToString("yyyyMMdd-HHmmss", CultureInfo.InvariantCulture)}"]]);
+    // Google 폼과 공통인 9개 열은 문항 제목이 바뀌어도 고정한다. 보호자 연락처와 회원번호는 보내지 않는다.
+    internal static readonly string[] GoogleHeader =
+        ["타임스탬프", "이름", "성별", "나이", "생년월일", "연락처", "하고 싶은 활동", "필요한 시설·물품", "콤마DAY 희망 활동", IdColumn, "보드게임 대여"];
+
+    internal static SheetTable ForGoogle(IEnumerable<GuestbookEntry> entries)
+    {
+        var rows = new List<object[]>();
+        foreach (var e in entries.Where(e => e.Consent))
+        {
+            string Answer(string id, JsonNode? old) => Text((e.Answers as JsonObject)?[id] ?? old);
+            rows.Add([Iso(e.CreatedAt), e.Name, e.Gender ?? "", e.Age?.ToString(CultureInfo.InvariantCulture) ?? "",
+                e.Birth ?? "", e.Phone ?? "", Answer("want", e.Want), Answer("wish", e.Wish), Answer("day", e.Day),
+                SheetId(e), Answer("rental", e.Rental)]);
+        }
+        return new SheetTable(GoogleHeader, rows);
+    }
 
     /// <summary>엑셀에서 한글이 깨지지 않도록 UTF-8 BOM을 붙인 CSV</summary>
     public static byte[] Csv(IEnumerable<GuestbookEntry> list, Dictionary<string, List<(string Id, string Title)>> surveys)
@@ -226,8 +238,8 @@ public sealed partial class GoogleSheets : IDisposable
     readonly SemaphoreSlim kick = new(0, 1);
     int failures;
     DateTimeOffset? nextRetryAt;
-    /// <summary>Code.gs의 SCRIPT_VERSION. 열 이름으로 쓰는 코드는 2부터.</summary>
-    const int RequiredScriptVersion = 2;
+    /// <summary>폼 통합 문항과 저장 ID 대조를 지원하는 버전.</summary>
+    const int RequiredScriptVersion = 3;
     string? scriptCheckedUrl;
     DateTimeOffset scriptCheckedAt;
 
@@ -271,7 +283,7 @@ public sealed partial class GoogleSheets : IDisposable
 
     public GoogleSheetsStatus Status()
     {
-        var pending = stores.Guestbook.Read(d => d.Items.Count(e => e.SyncedAt is null));
+        var pending = stores.Guestbook.Read(d => d.Items.Count(e => e.Consent && e.SyncedAt is null));
         var retryAt = failures > 0 ? nextRetryAt : null;
         return stores.Integrations.Read(d =>
         {
@@ -280,12 +292,14 @@ public sealed partial class GoogleSheets : IDisposable
         });
     }
 
-    [GeneratedRegex("^[A-Za-z0-9_-]{12,200}$")]
+    [GeneratedRegex("^[A-Za-z0-9_-]{32,200}$")]
     private static partial Regex TokenRegex();
 
     static bool ValidUrl(string s) =>
         Uri.TryCreate(s, UriKind.Absolute, out var u) &&
-        (u.Scheme == Uri.UriSchemeHttps || (u.Scheme == Uri.UriSchemeHttp && u.IsLoopback));
+        u.Scheme == Uri.UriSchemeHttps && u.Host == "script.google.com" && u.IsDefaultPort &&
+        u.UserInfo == "" && u.Query == "" && u.Fragment == "" &&
+        Regex.IsMatch(u.AbsolutePath, @"\A/macros/s/[A-Za-z0-9_-]+/exec\z");
 
     /// <summary>PUT 설정. token이 빈 문자열이면 그대로 둠. 틀리면 오류 문장.</summary>
     public string? Update(JsonObject body)
@@ -301,13 +315,18 @@ public sealed partial class GoogleSheets : IDisposable
             return "웹 앱 주소는 https://script.google.com/macros/s/…/exec 모양이어야 해요.";
         var token = (J.Str(body["token"]) ?? "").Trim();
         if (token.Length > 0 && !TokenRegex().IsMatch(token))
-            return "보안 토큰은 영문·숫자·-·_ 로 12자 이상이어야 해요. '토큰 새로 만들기'를 쓰면 편해요.";
+            return "보안 토큰은 영문·숫자·-·_ 로 32자 이상이어야 해요. '토큰 새로 만들기'를 쓰면 편해요.";
 
         string? error = null;
         stores.Integrations.Mutate(d =>
         {
             var g = d.GoogleSheets;
             var newUrl = url ?? g.WebAppUrl;
+            if (newUrl != g.WebAppUrl && token.Length == 0 && g.Token.Length > 0)
+            {
+                error = "웹 앱 주소를 바꾸면 전용 토큰을 다시 입력하세요.";
+                return;
+            }
             var newToken = token.Length > 0 ? token : g.Token;
             var newEnabled = enabled ?? g.Enabled;
             if (newEnabled && (newUrl.Length == 0 || newToken.Length == 0))
@@ -369,27 +388,41 @@ public sealed partial class GoogleSheets : IDisposable
 
     async Task<(bool Ok, int Appended, string Message)> PostAsync(string url, string token, SheetTable table, CancellationToken ct)
     {
-        var payload = new { token, header = table.Header, rows = table.Rows };
+        var payload = new { action = "append", token, header = table.Header, rows = table.Rows };
         using var content = new ByteArrayContent(JsonSerializer.SerializeToUtf8Bytes(payload, Json.Api));
         content.Headers.ContentType = new MediaTypeHeaderValue("application/json") { CharSet = "utf-8" };
         var (obj, error) = await CallAsync(c => http.PostAsync(url, content, c), ct);
         if (error is not null) return (false, 0, error);
         if (J.Bool(obj!["ok"]) != true)
-            return (false, 0, J.Str(obj["error"]) is { Length: > 0 } e ? $"웹 앱: {e}" : "웹 앱이 실패했다고 답했어요.");
-        return (true, (int)(J.Long(obj["appended"]) ?? 0), "ok");
+            return (false, 0, "접수에 실패했습니다. 웹 앱의 토큰, 열 구성, 저장 권한을 확인하세요.");
+        return VerifyAck(obj, table);
+    }
+
+    internal static (bool Ok, int Appended, string Message) VerifyAck(JsonObject obj, SheetTable table)
+    {
+        int n = table.Rows.Count;
+        var appended = J.Long(obj["appended"]);
+        if (J.Bool(obj["ok"]) != true || J.Long(obj["version"]) != RequiredScriptVersion ||
+            appended is null or < 0 || appended > n || J.Long(obj["skipped"]) != n - appended ||
+            obj["ids"] is not JsonArray ids || ids.Count != n ||
+            !ids.Select(i => J.Str(i)).SequenceEqual(table.Rows.Select(r => (string)r[9])))
+            return (false, 0, "시트가 확인한 접수 ID와 전송한 목록이 다릅니다. 재확인 후 다시 보냅니다.");
+        return (true, (int)appended, "ok");
     }
 
     /// <summary>
-    /// 열 이름으로 쓰는 새 Code.gs(버전 2 이상)인지 먼저 확인 (doGet). 예전 코드는 열 순서대로 써서
+    /// 통합 방명록용 Code.gs인지 먼저 확인한다 (doGet). 예전 코드는 별도 시트에 써서
     /// 설문 열이 바뀌면 줄이 어긋나므로, 예전 코드면 보내지 않고 안내함. 확인 결과는 10분 동안 기억.
     /// </summary>
     async Task<string?> CheckScriptAsync(string url, CancellationToken ct)
     {
+        if (!ValidUrl(url)) return "Google Apps Script의 배포 주소를 확인하세요.";
         if (scriptCheckedUrl == url && Clock.Now() - scriptCheckedAt < TimeSpan.FromMinutes(10)) return null;
         var (obj, error) = await CallAsync(c => http.GetAsync(url, c), ct);
         if (error is not null) return error;
-        if ((J.Long(obj!["version"]) ?? 1) < RequiredScriptVersion)
+        if (J.Long(obj!["version"]) != RequiredScriptVersion || J.Str(obj["service"]) != "comma-guestbook")
             return "Apps Script 코드가 예전 버전이에요. 관리 웹(콤마 방명록 > 연결 설정)의 새 코드로 바꾸고 배포 > 배포 관리 > 수정 > 버전: 새 버전으로 다시 배포해 주세요.";
+        if (J.Bool(obj["ready"]) != true) return "Apps Script의 COMMA_BOOK_ID와 COMMA_TOKEN을 설정하세요.";
         scriptCheckedUrl = url;
         scriptCheckedAt = Clock.Now();
         return null;
@@ -424,7 +457,7 @@ public sealed partial class GoogleSheets : IDisposable
             while (!ct.IsCancellationRequested)
             {
                 var batch = stores.Guestbook.Read(d => d.Items
-                    .Where(e => e.SyncedAt is null)
+                    .Where(e => e.Consent && e.SyncedAt is null)
                     .OrderBy(e => e.CreatedAt)
                     .Take(BatchSize)
                     .Select(e => e.Copy())
@@ -436,7 +469,7 @@ public sealed partial class GoogleSheets : IDisposable
                     return new SyncResult(false, 0, 0, problem);
                 }
 
-                var table = GuestbookLogic.BuildTable(batch, GuestbookLogic.Surveys(stores), forCsv: false);
+                var table = GuestbookLogic.ForGoogle(batch);
                 var r = await PostAsync(url, token, table, ct);
                 var now = Clock.Now();
                 if (!r.Ok)
@@ -472,18 +505,19 @@ public sealed partial class GoogleSheets : IDisposable
         }
     }
 
-    /// <summary>저장된 주소·토큰으로 시험 한 줄 보내기</summary>
+    /// <summary>실제 행을 쓰지 않고 토큰, 문항과 통합 수식을 확인한다.</summary>
     public async Task<(bool Ok, string Message)> TestAsync(CancellationToken ct)
     {
         var (url, token) = stores.Integrations.Read(d => (d.GoogleSheets.WebAppUrl, d.GoogleSheets.Token));
         if (url.Length == 0 || token.Length == 0) return (false, "웹 앱 주소와 보안 토큰을 먼저 저장해 주세요.");
         scriptCheckedUrl = null; // 시험할 때는 코드 버전을 늘 새로 확인
         if (await CheckScriptAsync(url, ct) is { } problem) return (false, problem);
-        var r = await PostAsync(url, token, GuestbookLogic.TestTable(Clock.Now()), ct);
-        if (!r.Ok) return (false, r.Message);
-        return (true, r.Appended > 0
-            ? "시트에 시험 줄을 하나 붙였어요. 스프레드시트의 '콤마 방명록' 시트를 확인해 주세요. 시험 줄은 지워도 돼요."
-            : "웹 앱이 답했지만 줄이 붙지 않았어요. 같은 ID가 이미 있어요.");
+        using var content = System.Net.Http.Json.JsonContent.Create(new { action = "check", token });
+        var (reply, error) = await CallAsync(c => http.PostAsync(url, content, c), ct);
+        if (error != null) return (false, error);
+        if (J.Bool(reply!["ok"]) == true && J.Bool(reply["checked"]) == true && J.Long(reply["version"]) == RequiredScriptVersion)
+            return (true, "콤마 폼 문항, 키오스크 접수 탭, 통합 방명록 수식을 확인했습니다. 시험 기록은 저장하지 않았습니다.");
+        return (false, "Apps Script 토큰과 콤마 방명록 열 구성을 확인하세요.");
     }
 }
 

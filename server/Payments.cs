@@ -31,11 +31,11 @@ public sealed class PaymentRow
     public string? MemberId { get; set; }
     public string? MemberName { get; set; }
     public string? ReceiptNo { get; set; }
-    /// <summary>통합플랫폼(짐어스) 결제 — 취소하면 짐어스 관리 프로그램에서도 등록을 취소해야 함</summary>
+    /// <summary>통합플랫폼 결제. 등록 취소는 별도 확인한다.</summary>
     public bool Platform { get; set; }
     public bool CancelPending { get; set; }
     public bool? PlatformSaved { get; set; }
-    /// <summary>결제 취소를 회원 시스템에 알린 결과: done · failed · off · manual(통합플랫폼은 직접 취소)</summary>
+    /// <summary>카드 취소 후 등록 동기화. done일 때만 완료로 표시한다.</summary>
     public string? MemberSync { get; set; }
     public string? MemberSyncMessage { get; set; }
     public DateTimeOffset ReceivedAt { get; set; }

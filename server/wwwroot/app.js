@@ -1191,7 +1191,7 @@ function surveyEditor(initial, kioskId) {
   addBtn.setAttribute('data-fk', 'sv-add');
   renderList();
   const el = fieldset('콤마 설문',
-    h('p', { class: 'hint' }, '콤마에 들어올 때 한 화면에 한 문항씩 물어봐요. 답은 방명록과 구글 시트에 문항 제목 열로 들어가요. 제목을 바꾸면 시트에 새 열이 생겨요.'),
+    h('p', { class: 'hint' }, '콤마에 들어올 때 한 화면에 한 문항씩 물어봐요. 추가 문항은 관리 웹과 CSV에서 볼 수 있어요. Google 시트에는 기본 문항만 전송합니다.'),
     listEl,
     h('div', { class: 'sv-actions' }, addBtn, countEl, h('span', { class: 'spacer' }), applyBtn),
     h('div', { class: 'sv-preview-box' }, h('p', { class: 'label' }, '키오스크에서 이렇게 보여요'), previewEl));
@@ -1614,7 +1614,7 @@ function editKioskSettings(id) {
   const pfWrite = switchBox('통합플랫폼에 저장 (결제·환불 신청·입장 기록)', getPath(base, 'member.platform.write') === true, { name: 'member.platform.write' });
   const autoCancel = switchBox('카드 취소 시 수강등록 자동 취소', getPath(base, 'member.platform.autoCancel') === true, { name: 'member.platform.autoCancel' });
   const cancelFields = h('div', { class:'grid2', style:'margin-top:12px' },
-    field('수강 취소 전용 HTTPS 주소', pf.cancelUrl, { hint:'센터에서 연동한 수강 취소 서버의 전체 주소를 입력하세요.' }),
+    field('수강 취소 전용 HTTPS 주소', pf.cancelUrl, { hint:'내장 연동은 관리 서버 HTTPS 주소 뒤에 /api/gymus/enrollments/cancel 을 붙이세요. 당일 전액 취소만 지원합니다.' }),
     field('수강 취소 전용 인증 키', pf.cancelKey, { hint: (k.settings?.cancelConfigured ? '기기에 키 등록됨. ' : '') + '플랫폼 로그인 키와 별개입니다. 주소나 센터 변경 시 다시 입력하세요.' }));
   const pfBox = h('div', null,
     h('div', { class: 'grid2', style: 'margin-top:12px' },
@@ -3414,7 +3414,6 @@ function newToken() {
   crypto.getRandomValues(bytes);
   return Array.from(bytes, (b) => abc[b & 63]).join('');
 }
-const TOKEN_LINE = /^const TOKEN = '.*';$/m;
 let appsScriptCache = null;
 async function loadAppsScript() {
   if (appsScriptCache) return appsScriptCache;
@@ -3537,7 +3536,7 @@ async function pageGuestbook(main, ctx) {
       h('div', { class: 'sync-head' },
         h('div', { class: 'sync-title' }, h('span', { class: 'sync-ico' }, icon('sheet')),
           h('div', null, h('h2', null, '구글 스프레드시트 자동 전송'),
-            h('p', { class: 'muted' }, st.enabled ? '새 방명록을 30초 안에 시트로 보내요.' : '켜면 새 방명록을 구글 스프레드시트에 자동으로 한 줄씩 붙여요.'))),
+            h('p', { class: 'muted' }, st.enabled ? '새 접수를 30초마다 전송해요. 통합 방명록에서 두 경로를 함께 확인하세요.' : '기존 Google 폼 응답과 함께 통합 방명록에서 볼 수 있어요.'))),
         pill(label, tone)),
       facts,
       st.lastError ? callout('danger', ['마지막 오류: ', st.lastError, st.lastErrorAt ? ` (${fmtDateTime(st.lastErrorAt)})` : '']) : null,
@@ -3587,8 +3586,7 @@ async function sheetsDialog(st, onSaved) {
   try { code = await loadAppsScript(); } catch (e) { code = `// ${e.message}`; }
   let token = '';
   const codeEl = h('code', null, code);
-  const codeView = () => (token ? code.replace(TOKEN_LINE, `const TOKEN = '${token}';`) : code);
-  const copyCode = btn('코드 복사', { size: 'sm', icon: 'copy', onClick: async () => toast(await copyText(codeView()) ? (token ? '새 토큰이 들어간 코드를 복사했어요.' : '코드를 복사했어요. TOKEN 줄을 꼭 바꿔 주세요.') : '복사하지 못했어요. 코드를 직접 골라 복사해 주세요.', 'info') });
+  const copyCode = btn('코드 복사', { size: 'sm', icon: 'copy', onClick: async () => toast(await copyText(code) ? '스크립트 코드를 복사했어요. 토큰은 별도 설정합니다.' : '코드를 직접 선택해 복사하세요.', 'info') });
 
   const enabled = switchBox('구글 스프레드시트로 자동 전송', st.enabled);
   const url = input({ type: 'url', value: st.webAppUrl || '', placeholder: 'https://script.google.com/macros/s/…/exec', autocomplete: 'off', spellcheck: 'false' });
@@ -3596,23 +3594,21 @@ async function sheetsDialog(st, onSaved) {
   const tokenNote = h('div', { hidden: true });
   const genBtn = btn('토큰 새로 만들기', { size: 'sm', icon: 'key', onClick: () => {
     token = newToken();
-    tokenIn.type = 'text';
+    tokenIn.type = 'password';
     tokenIn.value = token;
-    codeEl.textContent = codeView();
     tokenNote.hidden = false;
     tokenNote.replaceChildren(callout('warn', [
       '새 토큰을 만들었어요. 저장하면 다시 볼 수 없어요. ',
-      'Apps Script 코드의 TOKEN에 이 값을 넣어야 해요. 위 코드에는 이미 들어가 있으니 "코드 복사"로 다시 붙여 넣고 새 버전으로 배포해 주세요.',
+      'Apps Script 프로젝트 설정의 COMMA_TOKEN 속성에 붙여 넣으세요. 시트 셀이나 소스에 넣지 마세요.',
       h('div', { style: 'margin-top:8px' }, btn('토큰만 복사', { size: 'sm', icon: 'copy', onClick: async () => toast(await copyText(token) ? '토큰을 복사했어요.' : '복사하지 못했어요.', 'info') })),
     ]));
   } });
   tokenIn.addEventListener('input', () => {
     const v = tokenIn.value.trim();
-    token = /^[A-Za-z0-9_-]{12,200}$/.test(v) ? v : '';
-    codeEl.textContent = codeView();
+    token = /^[A-Za-z0-9_-]{32,200}$/.test(v) ? v : '';
   });
   const testOut = h('p', { class: 'test-out', role: 'status', hidden: true });
-  const testBtn = btn('저장하고 시험 한 줄 보내기', { size: 'sm', icon: 'send' });
+  const testBtn = btn('저장하고 연결 확인', { size: 'sm', icon: 'send' });
 
   const values = () => ({ enabled: enabled.input.checked, webAppUrl: url.value.trim(), token: tokenIn.value.trim() });
   async function save() {
@@ -3640,22 +3636,21 @@ async function sheetsDialog(st, onSaved) {
   });
 
   const steps = h('ol', { class: 'steps' },
-    h('li', null, '구글 드라이브에서 새 ', h('b', null, '스프레드시트'), '를 만들어요. (예: 콤마 방명록 2026)'),
-    h('li', null, '메뉴에서 ', h('b', null, '확장 프로그램 > Apps Script'), '를 열어요.'),
-    h('li', null, '원래 있던 코드를 모두 지우고 아래 코드를 붙여 넣어요.'),
-    h('li', null, '코드 맨 위의 ', h('code', null, 'TOKEN'), ' 값을 아래 보안 토큰과 똑같이 바꾸고 저장해요. "토큰 새로 만들기"를 누르면 코드에 자동으로 들어가요.'),
-    h('li', null, h('b', null, '배포 > 새 배포'), ' > 유형: ', h('b', null, '웹 앱'), ', 다음 사용자 인증 정보로 실행: ', h('b', null, '나'), ', 액세스 권한: ', h('b', null, '모든 사용자'), ' → 배포. 처음에는 권한 승인 창에서 허용해요.'),
-    h('li', null, '나온 ', h('b', null, '웹 앱 URL'), '(…/exec)을 아래 웹 앱 주소에 붙여 넣고, 자동 전송을 켜고 저장해요.'),
-    h('li', null, '"저장하고 시험 한 줄 보내기"로 시트에 줄이 붙는지 확인해요.'));
+    h('li', null, '콤마 Google 폼의 응답 스프레드시트 주소에서 /d/와 /edit 사이의 파일 ID를 확인하세요.'),
+    h('li', null, '센터 계정에서 전용 Apps Script 프로젝트를 만들고 아래 코드를 저장하세요.'),
+    h('li', null, '프로젝트 설정의 스크립트 속성에 COMMA_BOOK_ID로 파일 ID를, COMMA_TOKEN으로 아래에서 생성한 토큰을 등록하세요.'),
+    h('li', null, 'setupComma를 한 번 실행하고 권한을 승인하세요. 원본 응답은 유지하고 키오스크와 통합 탭을 준비해요.'),
+    h('li', null, '웹 앱으로 배포하고 관리 서버에서 접근할 수 있는 /exec 주소를 입력하세요.'),
+    h('li', null, '자동 전송을 끈 채 저장하고 연결을 확인한 뒤, 전송을 켜고 저장하세요.'));
 
   formDialog({
     title: '구글 스프레드시트 연결',
-    desc: '구글 Apps Script 웹 앱으로 방명록을 시트에 붙여요. 구글 클라우드 설정은 필요 없어요.',
+    desc: 'Google 폼과 키오스크 신청을 같은 파일의 통합 방명록에서 볼 수 있어요.',
     size: 'dlg-lg',
     body: [
       fieldset('설치 순서', steps,
         h('p', { class: 'hint' }, '코드를 고친 뒤에는 배포 > 배포 관리 > 수정 > 버전: 새 버전으로 다시 배포해야 반영돼요.'),
-        callout('warn', '전에 붙여 넣은 코드가 있다면 아래 새 코드(버전 2)로 바꾸고 새 버전으로 다시 배포해 주세요. 새 코드는 열 이름으로 맞춰 쓰기 때문에 설문 문항이 바뀌어도 줄이 어긋나지 않아요. 예전 코드로는 보내지 않고 오류로 알려 드려요.')),
+        callout('warn', 'v3 코드를 사용하세요. 연결 확인은 신청을 추가하지 않아요. 전송을 켜면 미전송된 동의 건도 들어갑니다.')),
       fieldset('Apps Script 코드',
         h('div', { class: 'code-head' }, h('span', { class: 'hint' }, 'server\\google-sheets\\Code.gs 와 같은 코드예요.'), copyCode),
         h('pre', { class: 'code-block', tabindex: '0', 'aria-label': 'Apps Script 코드' }, codeEl)),
@@ -3666,7 +3661,7 @@ async function sheetsDialog(st, onSaved) {
           h('div', { class: 'field' },
             h('label', { for: tokenIn.id || (tokenIn.id = nextId()) }, '보안 토큰 (새 값만)'),
             h('div', { class: 'input-row' }, tokenIn, genBtn),
-            h('p', { class: 'hint' }, '서버에만 저장되고 이 화면에 다시 보이지 않아요. 영문·숫자·-·_ 12자 이상.')),
+            h('p', { class: 'hint' }, '서버에만 저장되고 이 화면에 다시 보이지 않아요. 영문·숫자·-·_ 32자 이상.')),
           tokenNote,
           h('div', { class: 'test-row' }, testBtn, testOut))),
     ],

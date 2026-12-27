@@ -319,7 +319,7 @@ with sync_playwright() as p:
  package=os.environ.get('KIOSK_APP_PACKAGE')
  if package:
   payload=Path(package).read_bytes()
-  res=a.post('/api/releases',multipart={'kind':'app','version':'1.6.3','file':{'name':'app.zip','mimeType':'application/zip','buffer':payload}},timeout=100000)
+  res=a.post('/api/releases',multipart={'kind':'app','version':'1.6.4','file':{'name':'app.zip','mimeType':'application/zip','buffer':payload}},timeout=100000)
   assert res.ok, res.text()[:200]
   app=res.json()
   deploy(app,['QA-2'])
@@ -353,6 +353,15 @@ with sync_playwright() as p:
   page.locator('button').filter(has_text='통합플랫폼 취소 필요').click()
   assert page.locator('tbody tr').count()==(0 if state=='done' else 1)
  print('Operator member settlement, unconfirmed and outstanding cancellation categories OK')
+ assert a.post('/api/gymus/enrollments/cancel',data={}).status==503
+ page.goto('/#/guestbook')
+ page.get_by_role('button',name='연결 설정',exact=True).click(timeout=6000)
+ page.get_by_role('button',name='토큰 새로 만들기').click()
+ assert page.get_by_role('button',name='저장하고 연결 확인').is_visible()
+ assert 'COMMA_BOOK_ID' in page.locator('pre.code-block').inner_text()
+ assert 'COMMA_TOKEN' in page.locator('pre.code-block').inner_text()
+ assert a.put('/api/integrations/google-sheets',data={'enabled':True,'webAppUrl':'https://example.invalid/exec','token':secrets.token_hex(20)}).status==400
+ print('Disabled integration, Apps Script v3 settings, no live test rows OK')
  assert not errors,errors
  print('zip, target isolation, pause, resume, SHA256 and apply status OK')
  b.close()

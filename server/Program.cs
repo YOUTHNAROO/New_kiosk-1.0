@@ -160,6 +160,7 @@ app.UseAuthorization();
 
 AuthApi.Map(app);
 KioskApi.Map(app);
+GymusCancellation.Map(app);
 AdminApi.Map(app);
 EngineerApi.Map(app);
 

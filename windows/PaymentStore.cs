@@ -79,10 +79,17 @@ public sealed class PaymentStore
     }
 
     /// <summary>관리 서버(관리 웹 '결제 현황')로 보내기 — 바뀐 것만, 영수증 내용은 빼고</summary>
-    public async Task SyncAsync(Func<HttpMethod, string, object?, Task<HttpResponseMessage>> send, string kioskId)
+    public async Task SyncAsync(Func<HttpMethod, string, object?, Task<HttpResponseMessage>> send, string kioskId, string? receipt = null)
+    {
+        await sendLock.WaitAsync();
+        try { await SendPending(send, kioskId, receipt); }
+        finally { sendLock.Release(); }
+    }
+    readonly SemaphoreSlim sendLock = new(1, 1);
+    async Task SendPending(Func<HttpMethod, string, object?, Task<HttpResponseMessage>> send, string kioskId, string? receipt)
     {
         List<JsonObject> pending;
-        lock (gate) pending = items.Where(Live).Where(i => (bool?)i["synced"] != true).Select(i => (JsonObject)i.DeepClone()).ToList();
+        lock (gate) pending = items.Where(Live).Where(i => (bool?)i["synced"] != true && (receipt == null || (string?)i["receiptNo"] == receipt)).Select(i => (JsonObject)i.DeepClone()).ToList();
         foreach (var r in pending)
         {
             var body = (JsonObject)r.DeepClone();

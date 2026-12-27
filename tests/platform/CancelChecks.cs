@@ -14,12 +14,13 @@ internal static class CancelChecks
     {
         internal List<string> Requests = [];
         internal string Mode = "ok";
+        internal string Url = "https://example.invalid/enroll/cancel";
         internal bool Valid = true;
         protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken ct)
         {
             var body = await request.Content!.ReadFromJsonAsync<JsonObject>(cancellationToken: ct) ?? throw new Exception();
             Requests.Add(body.ToJsonString());
-            Valid &= request.Method == HttpMethod.Post && request.RequestUri!.AbsoluteUri == "https://example.invalid/enroll/cancel"
+            Valid &= request.Method == HttpMethod.Post && request.RequestUri!.AbsoluteUri == Url
                 && request.Headers.Authorization?.Scheme == "Bearer"
                 && request.Headers.GetValues("Idempotency-Key").Single() == (string?)body["requestId"]
                 && (string?)body["memberId"] == "M" && (string?)body["centerId"] == "116"
@@ -100,6 +101,28 @@ internal static class CancelChecks
         store.MarkCancelled(one);
         await Apply(one, "done");
         Check(handler.Requests.Count == 2 && (string?)store.Get(two)?["memberSync"] == "done", "second split");
+        var stored = 0;
+        var integrated = new EnrollmentCancel(store, client, receipt =>
+        {
+            if (receipt == "TR-1") stored++;
+            return Task.CompletedTask;
+        });
+        var remote = pf.CancelUrl;
+        var oldServer = cfg.Server.Url;
+        pf.CancelUrl = "https://example.invalid/api/gymus/enrollments/cancel";
+        cfg.Server.Url = "https://wrong.invalid";
+        var test = Add(Guid.NewGuid().ToString("N"));
+        store.MarkCancelled(test);
+        await integrated.SyncAsync(test, cfg, default);
+        Check(stored == 0 && handler.Requests.Count == 2, "different server");
+        cfg.Server.Url = "https://example.invalid";
+        test = Add(Guid.NewGuid().ToString("N"));
+        store.MarkCancelled(test);
+        handler.Url = pf.CancelUrl;
+        await integrated.SyncAsync(test, cfg, default);
+        Check(stored == 1 && (string?)store.Get(test)?["memberSync"] == "done", "publish matching cancellations");
+        cfg.Server.Url = oldServer;
+        pf.CancelUrl = handler.Url = remote;
         foreach (var mode in new[] { "wrong", "empty", "timeout" })
         {
             handler.Mode = mode;
