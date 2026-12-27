@@ -15,6 +15,7 @@ static async Task Reject(Func<Task> invoke)
     catch (KioskException) { return; }
     throw new Exception("Expected rejection");
 }
+SignatureChecks.Run();
 var config = new KioskConfig.PlatformPart { ApiKey = "unit", Url = "https://unit.invalid", CenterId = "C", Ip = "127.0.0.1" };
 var ct = CancellationToken.None;
 var api = Http.Transport;

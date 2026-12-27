@@ -31,6 +31,7 @@ public static class Http
 
 public sealed class Devices
 {
+    public string SignatureStatus { get; set; } = "pending";
     public required IPaymentTerminal Payment { get; init; }
     public required ReceiptPrinter Printer { get; init; }
     public required IParkingSystem Parking { get; init; }
@@ -56,6 +57,7 @@ public sealed class Devices
     public Dictionary<string, string> Status(KioskConfig c) => new()
     {
         ["printer"] = !c.Printer.Enabled ? "off" : Printer.LastError != null ? "error" : "ok",
+        ["signature"] = c.Card.IsNice ? SignatureStatus : "off",
         ["card"] = c.Card.Mode switch { "off" => "off", _ => Payment.LastError != null ? "error" : "ok" },
         ["parking"] = c.Parking.Mode switch { "off" => "off", _ => Parking.LastError != null ? "error" : "ok" },
     };

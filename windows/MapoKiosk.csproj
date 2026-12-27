@@ -9,7 +9,7 @@
     <ImplicitUsings>enable</ImplicitUsings>
     <AssemblyName>MapoKiosk</AssemblyName>
     <RootNamespace>MapoKiosk</RootNamespace>
-    <Version>1.5.6</Version>
+    <Version>1.5.7</Version>
     <Product>시립마포청소년센터 키오스크</Product>
     <ApplicationHighDpiMode>PerMonitorV2</ApplicationHighDpiMode>
     <RuntimeIdentifier>win-x64</RuntimeIdentifier>
@@ -52,5 +52,8 @@
 
   <ItemGroup>
     <Compile Include="..\shared\ReleasePackage.cs" Link="ReleasePackage.cs" />
+  </ItemGroup>
+  <ItemGroup>
+    <EmbeddedResource Include="Signature/*" LogicalName="Signature.%(Filename)%(Extension)" />
   </ItemGroup>
 </Project>

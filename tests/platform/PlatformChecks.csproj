@@ -20,4 +20,8 @@
     <Compile Include="../../windows/VoucherTerminal.cs" Link="VoucherTerminal.cs" />
     <Compile Include="../../windows/NiceVcat.cs" Link="NiceVcat.cs" />
   </ItemGroup>
+  <ItemGroup>
+    <EmbeddedResource Include="../../windows/Signature/*" LogicalName="Signature.%(Filename)%(Extension)" />
+    <Compile Include="../../windows/SignatureProfile.cs" Link="SignatureProfile.cs" />
+  </ItemGroup>
 </Project>

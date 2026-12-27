@@ -1,0 +1,47 @@
+<!doctype html>
+<html lang="ko"><meta charset="utf-8">
+<title>유스나루 결제 서명</title>
+<style>
+* { box-sizing:border-box }
+body { margin:0; color:#161a2c; font-family:"Noto Sans KR","Apple SD Gothic Neo","Malgun Gothic",sans-serif; background:white }
+main { position:relative; width:960px; height:816px; transform-origin:0 0; overflow:hidden; background:#f5f6fa; box-shadow:inset 0 0 0 2px #c9d1e4 }
+header { position:relative; padding:28px 32px 0; }
+.logo { display:block; width:230px; mix-blend-mode:multiply; }
+h1 { font-size:51px; font-weight:800; letter-spacing:-2px; margin:21px 0 0; line-height:1.16 }
+.drawing { position:absolute; right:36px; top:28px; width:218px; height:120px }
+section { position:absolute; top:194px; left:32px; width:896px; height:448px; background:white; box-shadow:0 0 0 4px #a7baff }
+section::before,section::after { content:""; position:absolute; top:-4px; bottom:-4px; width:32px; border:5px solid #2f55e4; }
+section::before { left:-4px; border-right:none }
+section::after { right:-4px; border-left:none }
+section i { position:absolute; top:2px; bottom:2px; width:100%; background:white }
+nav { display:flex; position:absolute; left:32px; top:684px; height:100px; gap:16px }
+button { font:inherit; color:#474d66; font-size:34px; font-weight:700; letter-spacing:-1px; height:100px; width:184px; border:3px solid #c8cfe2; border-radius:26px; display:flex; align-items:center; gap:16px; justify-content:center; background:white }
+button svg { width:38px; height:38px; stroke:currentColor; fill:none; stroke-linecap:round; stroke-linejoin:round; stroke-width:2.4 }
+#retry { background:#e4eaff; color:#2545b7; width:264px; border:none }
+#ok { background:#2f55e4; color:white; width:416px; border:none; font-size:38px; font-weight:800 }
+</style>
+<main>
+  <header>
+    <img class="logo" src="../assets/mapo-logo.png" alt="시립마포청소년센터">
+    <h1>손가락으로 서명해 주세요</h1>
+    <svg class="drawing" viewBox="0 0 218 120" aria-hidden="true">
+      <path d="M9 88c18-7 63-50 65-38 3 14-46 51-20 45 14-3 30-30 30-22 0 24 22-10 27-4 6 7-7 19 17 18" fill="none" stroke="#4873f5" stroke-width="6" stroke-linejoin="round" stroke-linecap="round"/>
+      <g transform="translate(132 87) rotate(-45)">
+        <path d="M0 0 25 -15H97a9 9 0 0 1 9 9V6a9 9 0 0 1-9 9H25Z" fill="#2f55e4"/>
+        <path d="M0 0 25 -15V15Z" fill="#ffce70"/>
+        <path d="M0 0 10 -6V6Z" fill="#161a2c"/>
+        <path d="M25 3H85V15H25Z" fill="#1739b4"/>
+        <path d="M85 -15H98a8 8 0 0 1 8 8V7a8 8 0 0 1-8 8H85Z" fill="#79acff"/>
+        <path d="M81 -15V15" stroke="#fff" stroke-width="5"/>
+      </g>
+      <path d="M128 25V10M112 35l-10-9M155 100l14 5" stroke="#ffb627" stroke-width="6" stroke-linecap="round"/>
+    </svg>
+  </header>
+  <section aria-label="서명 공간"><i></i></section>
+  <nav>
+    <button id="cancel">취소</button>
+    <button id="retry"><svg viewBox="0 0 24 24"><path d="M3 4v6h6M3 10a9 9 0 1 1 1 7"/></svg>다시 쓰기</button>
+    <button id="ok"><svg viewBox="0 0 24 24"><path d="m4 12 5 5L20 6"/></svg>서명 완료</button>
+  </nav>
+</main>
+</html>

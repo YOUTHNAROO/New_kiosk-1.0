@@ -89,6 +89,12 @@
 - `printer.connection`: `driver`(윈도우에 설치된 프린터 `name`) · `serial`(COM 포트 `port`·`baud`로 ESC/POS 직접 출력, 한글 CP949, `feedLines` 줄 올린 뒤 자름 — 기존 키오스크는 COM1 · 115200). `baud`: 9600 · 19200 · 38400 · 57600 · 115200
 - `staffCall.url`: 비우면 `{server.url}/api/kiosk/staff-calls`
 
+### NICE 서명
+
+- `card.signatureMode`는 `screen`(기본값) 또는 `pad`입니다. `niceDll`과 `niceVcat`에서 사용합니다. 이전 버전에서 `zeroPay.enabled`가 켜져 있고 `zeroPayReader`가 `pad`이면 기존 패드를 유지합니다. 화면 서명과 활성화된 제로페이 패드 스캔을 함께 저장하면 거부합니다.
+- 관리자 인증 후 `device.test`에서 `target=signature`를 보내면 저장된 방식을 다시 적용해 `ok`와 `message`를 돌려줍니다. 승인 요청은 보내지 않습니다.
+- `devices.signature`는 기기의 마지막 설정 상태입니다. `screen`, `pad`, `pending`, `off` 이외의 `setup`, `conflict`, `noPort`, `size`, `layout`, `access`, `missing`, `check`는 점검 대상입니다. `payment.progress.signature`로 상태를 전달해 카드 결제 안내를 선택합니다. 서명 데이터는 전달하지 않습니다. [적용 조건](docs/화면서명.md)을 참조하세요.
+
 ### 문화비와 지역화폐
 
 - `card.cultureTerminalId` 및 `card.localTerminalId`는 NICE 전용 TID입니다. 미입력은 유지합니다. 명시적인 삭제는 각각 `clearCultureTerminalId`와 `clearLocalTerminalId`를 사용합니다. 화면과 기기 보고에는 `cultureTerminalRegistered` 및 `localTerminalRegistered`만 공개합니다.
@@ -133,9 +139,9 @@
 ```json
 {
   "kioskId": "KIOSK-01", "name": "1층 로비 키오스크", "location": "1층 로비",
-  "appVersion": "1.5.6", "webVersion": "bundled",
+  "appVersion": "1.5.7", "webVersion": "bundled",
   "screen": "home", "uptimeSec": 3600, "updateStatus": null,
-  "devices": { "printer": "ok", "card": "off", "parking": "off" },
+  "devices": { "printer": "ok", "card": "off", "signature": "off", "parking": "off" },
   "settings": { "...KioskSettings, 비밀값은 빈 문자열": "" }
 }
 ```

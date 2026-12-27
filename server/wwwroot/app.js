@@ -819,7 +819,7 @@ const DEFAULT_SETTINGS = {
   memberCard: { mode: 'off', input: 'keyboard', port: 'COM2', baud: 9600 },
   card: {
     mode: 'off', agentUrl: 'http://127.0.0.1:8090', van: 'KICC', vanOther: '', terminalId: '',
-    readerPort: 'COM5', readerBaud: 9600, vatPolicy: 'server',
+    readerPort: 'COM5', readerBaud: 9600, vatPolicy: 'server', signatureMode: 'screen',
     cultureSplit: false, cultureTerminalId: '', clearCultureTerminalId: false, cultureTerminalRegistered: false,
     localCard: false, localTerminalId: '', clearLocalTerminalId: false, localTerminalRegistered: false,
     seoulPay: {enabled:false, merchant:'', dealType:'', port:8091, paired:false},
@@ -937,6 +937,20 @@ async function pageKiosks(main, ctx) {
   main.replaceChildren(view);
 }
 
+function signatureReport(k) {
+  const card = k.settings?.card;
+  const mode = card?.signatureMode ?? (card?.zeroPay?.enabled && card.zeroPayReader === 'pad' ? 'pad' : 'screen');
+  const want = mode === 'pad' ? '서명패드' : '화면 서명';
+  const state = k.devices?.signature;
+  const label = new Map([
+    ['screen','화면 서명 설정 확인'], ['pad','서명패드 설정 확인'], ['pending','적용 대기'],
+    ['setup','NICE 환경설정 확인'], ['conflict','제로페이 스캐너 확인'], ['access','설정 폴더 권한 확인'],
+    ['noPort','패드 포트 확인'], ['size','해상도·배율 확인'], ['layout','서명창 설정 확인'],
+    ['missing','NICE 설치 확인'], ['check','기기 점검 필요'], ['off','기기 설정 꺼짐']
+  ]).get(state) || '기기 응답 대기';
+  return mode === state && !k.settingsPending ? label : want + ' 요청 · ' + label;
+}
+
 function kioskCard(k) {
   const online = isOnline(k);
   const dev = k.devices || {};
@@ -952,6 +966,8 @@ function kioskCard(k) {
       h('dt', null, '현재 화면'), h('dd', null, online ? screen : `${screen} (마지막 상태)`),
       h('dt', null, '앱 버전'), h('dd', { class: 'mono' }, k.appVersion || '-'),
       h('dt', null, '화면 버전'), h('dd', { class: 'mono' }, k.webVersion || '-'),
+      ...(['niceDll','niceVcat'].includes(k.settings?.card?.mode)
+        ? [h('dt', null, online ? '서명 설정' : '마지막 서명 설정'), h('dd', null, signatureReport(k))] : []),
       h('dt', null, '켜진 시간'), h('dd', null, online ? fmtUptime(k.uptimeSec) : '-')),
     h('div', { class: 'chips', role: 'list', 'aria-label': '장치 상태' }, DEVICES.map(([key, name]) => {
       const [label, tone] = DEVICE_STATE[dev[key]] || ['알 수 없음', 'off'];
@@ -1488,6 +1504,7 @@ function editKioskSettings(id) {
   const k = state.kiosks.find((x) => x.kioskId === id);
   if (!k) return;
   const base = editableSettings(k);
+  if (!k.settings?.card?.signatureMode && base.card.zeroPay.enabled && base.card.zeroPayReader === 'pad') base.card.signatureMode = 'pad';
 
   const txt = (name, attrs = {}) => input({ name, value: getPath(base, name) ?? '', ...attrs });
   const num = (name, attrs = {}) => input({ name, type: 'number', inputmode: 'numeric', 'data-type': 'num', required: true, value: getPath(base, name) ?? 0, ...attrs });
@@ -1509,9 +1526,17 @@ function editKioskSettings(id) {
   const split = switchBox('문화비 전용 승인 · 분리 결제', base.card.cultureSplit === true, { name:'card.cultureSplit' });
   const cultureId = secret('card.cultureTerminalId', { maxlength:10, pattern:'[A-Za-z0-9]{10}', placeholder:'영문·숫자 10자리' });
   const clearId = switchBox('기기 등록 번호 삭제', base.card.clearCultureTerminalId === true, {name:'card.clearCultureTerminalId'});
+  const signatureMode = sel('card.signatureMode', [['screen','화면 서명'],['pad','서명패드']]);
+  const signatureArt = h('img', {src:'/signature.png', alt:'화면 서명창 미리보기', width:200, height:170});
+  const signatureNote = h('p', {class:'hint', 'aria-live':'polite'});
+  const signatureSection = h('div', {class:'signature-setting'},
+    h('div', null, field('서명 방식', signatureMode), signatureNote,
+      h('p', {class:'hint'}, '저장 후 키오스크 목록에서 기기의 서명 설정을 확인하세요.')),
+    signatureArt);
   const niceFields = h('div', { class: 'grid2', style: 'grid-column: 1 / -1' },
     field('NICE 부가세', sel('card.vatPolicy', [['server', '플랫폼 금액만 사용'], ['item', '누락 시 강좌별 내세 계산']]), { hint: '기관과 VAN사가 확인한 방식만 선택하세요.' }),
     niceHint,
+    signatureSection,
     field('문화비 전용 단말기 번호', cultureId, {hint:(base.card.cultureTerminalRegistered ? '기기에 등록됨. ' : '') + '통합플랫폼 번호가 비어 있을 때 사용합니다. 비워 두면 기존 번호를 유지합니다.'}),
     clearId.el,
     split.el, h('p', { class: 'hint' }, '전용 단말기와 플랫폼의 복수 승인 저장을 확인한 뒤 켜세요. 분리 결제는 일시불로 진행합니다.'),
@@ -1629,6 +1654,14 @@ function editKioskSettings(id) {
           ? '제로페이 직접 연결은 카드 결제기에서 NICE 원본 DLL을 선택하세요.' : '');
       }
     }
+    signatureArt.hidden = signatureMode.value !== 'screen';
+    const conflict = !niceFields.hidden && !signatureArt.hidden && providers.some(p => p.toggle.input.checked && p.source?.value === 'pad');
+    const notice = '제로페이가 서명패드로 코드를 읽습니다. 서명패드를 선택하거나 지역화폐에서 스캐너를 변경하세요.';
+    signatureMode.setCustomValidity(conflict ? notice : '');
+    signatureNote.classList.toggle('is-conflict', conflict);
+    signatureNote.textContent = conflict ? notice : signatureArt.hidden
+      ? 'NICE에 등록된 서명패드를 사용합니다. 패드의 포트와 통신 속도를 먼저 확인하세요.'
+      : 'NICE가 서명을 요청하면 이 기기의 터치스크린에 서명창이 열립니다.';
     cultureId.disabled = niceFields.hidden || clearId.input.checked;
     cardFields.forEach((el) => { el.disabled = cardMode.value !== 'agent'; });
     vanOtherField.hidden = vanSel.value !== 'ETC';
@@ -1645,7 +1678,7 @@ function editKioskSettings(id) {
     cardReaderSerial.forEach((el) => { el.disabled = cardReaderMode.value !== 'reader' || cardReaderInput.value !== 'serial'; });
     staffFields.forEach((el) => { el.disabled = !staffOn.input.checked; });
   };
-  [printerOn.input, printerConn, cardMode, clearId.input, clearLocal.input, localCard.input, ...providers.map(p=>p.toggle.input), ...providers.map(p=>p.source).filter(Boolean), vanSel, parkMode, memberMode, groupMode, guardOn.input, cardReaderMode, cardReaderInput, staffOn.input].forEach((el) => el.addEventListener('change', sync));
+  [printerOn.input, printerConn, cardMode, signatureMode, clearId.input, clearLocal.input, localCard.input, ...providers.map(p=>p.toggle.input), ...providers.map(p=>p.source).filter(Boolean), vanSel, parkMode, memberMode, groupMode, guardOn.input, cardReaderMode, cardReaderInput, staffOn.input].forEach((el) => el.addEventListener('change', sync));
   guardAge.addEventListener('input', sync);
   maxAge.addEventListener('input', sync);
   sync();

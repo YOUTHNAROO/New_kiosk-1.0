@@ -24,6 +24,28 @@ with sync_playwright() as p:
   page.wait_for_timeout(250)
   page.screenshot(path=out/(n+'.png'))
  def tap(n): page.get_by_label(n,exact=True).first.tap()
+ # Send status events to the same native bridge as the Windows host.
+ signing=b.new_page(viewport={'width':1080,'height':1920},has_touch=True)
+ signing.on('pageerror',lambda e:errors.append(e.message))
+ signing.add_init_script("""window.chrome=window.chrome||{};window.chrome.webview={
+    addEventListener:(_,f)=>window.receive=f,
+    postMessage:({id,cmd})=>window.receive({data:{id,ok:true,result:cmd==='ads.get'?[]:{}}})
+ };""")
+ signing.goto(Path('kiosk.html').resolve().as_uri(),wait_until='networkidle')
+ signing.evaluate("()=>{kiosk.busy(new Promise(resolve=>window.doneSigning=resolve))}")
+ status=signing.locator('.kk-loading')
+ expect(status).to_be_visible()
+ for mode,notice in [('screen','화면에 서명'),('pad','서명패드'),('setup','단말기 안내')]:
+  signing.evaluate("signature=>receive({data:{event:'payment.progress',data:{amount:66000,signature,method:'card'}}})",mode)
+  expect(status).to_contain_text(notice)
+  if mode=='setup': assert '서명' not in status.inner_text()
+ signing.evaluate("()=>receive({data:{event:'payment.progress',data:{amount:66000,signature:'screen',method:'zeroPay'}}})")
+ expect(status).to_contain_text('바코드')
+ assert '서명' not in status.inner_text()
+ signing.evaluate('()=>doneSigning()')
+ expect(status).to_have_count(0)
+ signing.close()
+ print('Screen, pad, unknown device and QR payment instructions OK')
  # Isolated bridge responses exercise the actual menu rendering. No test mode in the visitor app.
  page.goto(Path('kiosk.html').resolve().as_uri(),wait_until='networkidle')
  page.evaluate('''() => {
@@ -146,6 +168,9 @@ with sync_playwright() as p:
  def input_admin(name,val):
   page.locator('#kka-card-'+name).evaluate("(e,s)=>{e.value=s;e.dispatchEvent(new Event('input',{bubbles:true}))}",val)
  page.locator('.kka-nav').get_by_text('카드 결제기',exact=True).tap()
+ expect(page.get_by_role('radio',name='화면 서명',exact=True)).to_have_attribute('aria-checked','true')
+ expect(page.get_by_role('button',name='서명 설정 확인',exact=True)).to_be_visible()
+ page.get_by_role('radio',name='서명패드',exact=True).tap()
  input_admin('cultureTerminalId','TESTTEST02')
  page.locator('.kka-nav').get_by_text('지역화폐',exact=True).tap()
  page.get_by_role('switch',name='지역화폐 카드',exact=True).tap()
@@ -159,7 +184,7 @@ with sync_playwright() as p:
  page.get_by_role('radio',name='NICE 서명패드',exact=True).tap()
  page.locator('.kka-foot').get_by_text('저장',exact=True).tap()
  expect(page.locator('#kka-card-zeroPay-key')).to_have_value('',timeout=3000)
- assert page.evaluate("savedCard.cultureTerminalId==='TESTTEST02' && savedCard.localTerminalId==='TESTTEST03' && savedCard.zeroPay.key.length===64 && savedCard.localCard && savedCard.seoulPay.enabled && savedCard.seoulPay.dealType==='TESTA' && savedCard.zeroPay.dealType==='TESTB' && savedCard.zeroPayReader==='pad'")
+ assert page.evaluate("savedCard.cultureTerminalId==='TESTTEST02' && savedCard.localTerminalId==='TESTTEST03' && savedCard.zeroPay.key.length===64 && savedCard.localCard && savedCard.seoulPay.enabled && savedCard.seoulPay.dealType==='TESTA' && savedCard.zeroPay.dealType==='TESTB' && savedCard.zeroPayReader==='pad' && savedCard.signatureMode==='pad'")
  page.locator('.kka-nav').get_by_text('카드 결제기',exact=True).tap()
  expect(page.locator('#kka-card-cultureTerminalId')).to_have_value('')
  expect(page.get_by_role('switch',name='기기 등록 번호 삭제')).to_be_visible()

@@ -52,9 +52,12 @@ public static class AdminApi
                     stale = true;
                     return null;
                 }
+                problem = KioskLogic.ValidateSignature(k, body);
+                if (problem is not null) return null;
                 KioskLogic.ApplyAdminSettings(k, body);
                 return KioskLogic.Summary(k, now);
             });
+            if (problem is not null) return Http.Error(400, problem);
             if (stale) return Http.Error(409, "출구 정보가 변경되었습니다. 새로고침한 뒤 다시 확인하세요.");
             if (summary is null) return Http.Error(404, "키오스크를 찾을 수 없어요.");
             hub.Publish("kioskStatus", summary, adminOnly: true);

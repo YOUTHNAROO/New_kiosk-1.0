@@ -16,6 +16,7 @@ public sealed class KioskException(string message) : Exception(message);
 public sealed class KioskBridge(MainForm form, CoreWebView2 core, KioskSettings app, ConfigStore cfg, Func<Devices> devices, RefundStore refunds, GuestbookStore guestbook, PaymentStore payments, ServerClient server)
 {
     static readonly JsonSerializerOptions Json = new() { PropertyNamingPolicy = JsonNamingPolicy.CamelCase };
+    internal bool PaymentActive { get; private set; }
     int failedPins;
     // 엔지니어 설정: 고정 엔지니어 QR이 맞으면 60분 동안 engineer.* 명령 허용
     DateTime engineerUntil = DateTime.MinValue, engineerLocked = DateTime.MinValue;
@@ -33,8 +34,16 @@ public sealed class KioskBridge(MainForm form, CoreWebView2 core, KioskSettings 
                 return; // 우리 화면에서 온 메시지만
             var msg = JsonNode.Parse(e.WebMessageAsJson)?.AsObject() ?? throw new KioskException("잘못된 요청이에요.");
             id = (string?)msg["id"];
-            var result = await HandleAsync((string?)msg["cmd"] ?? "", msg["args"] as JsonObject ?? []);
-            Reply(id, true, result, null);
+            string cmd = (string?)msg["cmd"] ?? "";
+            bool payment = cmd is "platform.retakePay" or "payment.cancel";
+            if (payment && PaymentActive) throw new KioskException("다른 결제를 처리하고 있습니다.");
+            if (payment) PaymentActive = true;
+            try
+            {
+                var result = await HandleAsync(cmd, msg["args"] as JsonObject ?? []);
+                Reply(id, true, result, null);
+            }
+            finally { if (payment) PaymentActive = false; }
         }
         catch (KioskException ex) { Reply(id, false, null, ex.Message); }
         catch (PlatformException ex) { Log.Warn($"통합플랫폼 오류 {ex.Code}: {ex.Message}"); Reply(id, false, null, ex.Message); }
@@ -157,6 +166,14 @@ public sealed class KioskBridge(MainForm form, CoreWebView2 core, KioskSettings 
                         : withPhoto == 0 ? $"입차 기록 {list.Count}건을 찾았지만 입차 사진이 없어요. 주차관제 API가 imageUrl 또는 image를 주는지 확인해 주세요."
                         : $"{list.Count}대 중 {withPhoto}대의 입차 사진을 받았어요." + (showing ? "" : " ('입차 사진 보여 주기'가 꺼져 있어 화면에는 나오지 않아요.)");
                     return new { ok = withPhoto > 0, message = msg, vehicles = list };
+                }
+                if ((string?)a["target"] == "signature")
+                {
+                    if (t.Card.SignatureMode != c.Card.SignatureMode || t.Card.Mode != c.Card.Mode)
+                        return new { ok = false, message = "서명 방식을 저장한 뒤 확인하세요." };
+                    form.ApplySignature();
+                    var status = NiceSignature.Explain(devices().SignatureStatus);
+                    return new { ok = status.Ok, message = status.Message };
                 }
                 var d = Devices.Create(t);
                 var r = (string?)a["target"] switch
@@ -416,7 +433,7 @@ public sealed class KioskBridge(MainForm form, CoreWebView2 core, KioskSettings 
                         try
                         {
                             if (sale != null) form.TopMost = false;
-                            PushEvent("payment.progress", new { current, count, amount, method = route.Method, culture = sale?.Culture == true });
+                            PushEvent("payment.progress", new { current, count, amount, signature = d.SignatureStatus, method = route.Method, culture = sale?.Culture == true });
                             r = route.Voucher != null ? await route.Voucher.ApproveAsync(registration, amount, sale!, ct)
                                 : await d.Payment.ApproveAsync(amount, title, ct, installment, sale);
                         }

@@ -87,6 +87,20 @@ public static partial class KioskLogic
     [GeneratedRegex("^[0-9]{4}$")]
     private static partial Regex PinRegex();
 
+    // Validate the result of a partial update against the device's current settings.
+    public static string? ValidateSignature(KioskRecord kiosk, JsonObject body)
+    {
+        if (body["card"] is not JsonObject changes) return null;
+        var card = kiosk.Settings?["card"]?.DeepClone() as JsonObject ?? new();
+        bool padScan = J.Str(card["zeroPayReader"]) == "pad" && J.At(card, "zeroPay", "enabled")?.GetValueKind() == JsonValueKind.True;
+        if (!card.ContainsKey("signatureMode")) card["signatureMode"] = padScan ? "pad" : "screen";
+        DeepMerge(card, changes);
+        if (J.Str(card["mode"]) is "niceDll" or "niceVcat" && J.Str(card["signatureMode"]) != "pad" &&
+            J.Str(card["zeroPayReader"]) == "pad" && J.At(card, "zeroPay", "enabled")?.GetValueKind() == JsonValueKind.True)
+            return "화면 서명과 제로페이 서명패드 스캔을 함께 사용할 수 없습니다. 서명 방식 또는 스캐너를 변경하세요.";
+        return null;
+    }
+
     public static string? ValidateAdminSettings(JsonObject b)
     {
         if (b["wayfinding"] != null)
@@ -122,6 +136,9 @@ public static partial class KioskLogic
             return "VCAT 통신 속도를 확인해 주세요.";
         bool nice = J.Str(J.At(b, "card", "mode")) is "niceDll" or "niceVcat";
         if (J.At(b, "card", "cultureSplit") is { } use && !IsBool(use)) return "문화비 결제 사용 여부를 확인해 주세요.";
+        if (b["card"] is JsonObject cardChange && cardChange.ContainsKey("signatureMode") &&
+            J.Str(cardChange["signatureMode"]) is not ("screen" or "pad"))
+            return "서명 방식은 화면 서명 또는 서명패드를 선택하세요.";
         if (J.At(b, "card", "zeroPayReader") is { } zReader &&
             (J.Str(zReader) is not ("agent" or "reader" or "pad") ||
              J.Str(zReader) != "agent" && J.At(b, "card", "zeroPay", "enabled")?.GetValueKind() == JsonValueKind.True &&

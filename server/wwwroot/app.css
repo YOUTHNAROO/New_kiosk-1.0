@@ -665,3 +665,21 @@ main:focus { outline: none; }
 .way-plan .fg-route.draft:not(.invalid) .track {stroke:#075b63}
 .way-plan .fg-route.draft:not(.invalid) .flow {stroke:#009d91}
 .way-plan .fg-route .chevron {stroke-width:2}
+
+/* NICE signature settings */
+.signature-setting {
+  grid-column: 1 / -1;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 12px 24px;
+  padding-block: 16px;
+  border-block: 1px solid var(--line);
+}
+.signature-setting img { max-width: 100%; height: auto; border-radius: 9px; box-shadow: var(--shadow); }
+.signature-setting .hint { margin: 6px 0 0; word-break: keep-all; }
+.signature-setting .is-conflict { color: var(--danger-ink); font-weight: 600; }
+@media (max-width: 640px) {
+  .signature-setting { grid-template-columns: 1fr; }
+  .signature-setting img { justify-self: center; }
+}

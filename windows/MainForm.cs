@@ -64,7 +64,9 @@ public sealed class MainForm : Form
         // 설정이 바뀌면 기기를 새로 만들고, 관리 웹에서 바뀐 것이면 화면에도 알림
         cfg.Changed += (c, from) => BeginInvoke(() =>
         {
+            if (!ReferenceEquals(c, cfg.Current)) return;
             devices = Devices.Create(c);
+            if (from == "local" || server.Screen == "home") ApplySignature();
             ApplyReader(c);
             if (from == "server") bridge?.PushEvent("settings.changed", c.Masked());
             else server.Kick();
@@ -75,6 +77,7 @@ public sealed class MainForm : Form
 
         server.Ready += release => BeginInvoke(() => { staged = release; OnScreenChanged(server.Screen); });
         retryIdle.Tick += (_,_) => {
+            if (server.Screen == "home" && devices.SignatureStatus == "pending") ApplySignature();
             if (testing==null && (staged!=null || pendingWebRoot!=null || pendingCommand!=null))
                 OnScreenChanged(server.Screen);
         };
@@ -127,6 +130,7 @@ public sealed class MainForm : Form
 
             bridge = new KioskBridge(this, core, s, cfg, () => devices, refunds, guestbook, payments, server);
             core.WebMessageReceived += bridge.OnMessage;
+            ApplySignature();
             ApplyReader(cfg.Current);
 
             core.Navigate(StartUrl);
@@ -181,9 +185,19 @@ public sealed class MainForm : Form
         NavigateWeb(webRoot);
     }
 
+    internal void ApplySignature()
+    {
+        if (bridge?.PaymentActive == true) { devices.SignatureStatus = "pending"; return; }
+        if (s.Dev || !s.Kiosk) { devices.SignatureStatus = "off"; return; }
+        var bounds = Screen.PrimaryScreen!.Bounds;
+        int dpi = Math.Max(96, DeviceDpi);
+        devices.SignatureStatus = NiceSignature.Apply(cfg.Current.Card, bounds.Width * 96 / dpi, bounds.Height * 96 / dpi);
+    }
+
     public async void OnScreenChanged(string screen)
     {
         if(screen!="home" || web.CoreWebView2==null || checking)return;
+        if (devices.SignatureStatus == "pending") ApplySignature();
         if(testing!=null)
         {
             watchdog.Stop();

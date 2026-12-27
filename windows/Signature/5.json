@@ -1,0 +1,32 @@
+{
+  "Skin": {
+    "x": 0,
+    "y": 0,
+    "width": 686,
+    "height": 583
+  },
+  "SignDlg": {
+    "x": 23,
+    "y": 139,
+    "width": 640,
+    "height": 320
+  },
+  "ButtonOK": {
+    "x": 366,
+    "y": 489,
+    "width": 297,
+    "height": 71
+  },
+  "ButtonRetry": {
+    "x": 166,
+    "y": 489,
+    "width": 189,
+    "height": 71
+  },
+  "ButtonCancel": {
+    "x": 23,
+    "y": 489,
+    "width": 131,
+    "height": 71
+  }
+}

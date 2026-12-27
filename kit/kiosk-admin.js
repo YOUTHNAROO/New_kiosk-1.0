@@ -73,7 +73,9 @@
     ], test: { target: 'printer', label: '테스트 출력' }, custom: 'receiptPreview' },
     { id: 'card', icon: 'card', title: '카드 결제기', desc: '재수강 수강료를 받는 카드 결제기예요. 결제 대행사(VAN) 프로그램과 연결해요.', fields: [
       { key: 'card.mode', eng: true, label: '연결 방식', type: 'choice', options: [['niceDll', 'NICE 원본 DLL (32비트)'], ['niceVcat', 'NICE VCAT (HTTP)'], ['agent', '결제 에이전트'], ['off', '사용 안 함']], help: '사용 안 함이면 결제 방법에서 카드·지역화폐 카드가 사라져요.' },
-      { key: 'card.vatPolicy', eng: true, label: 'NICE 부가세', type: 'choice', options: [['server', '플랫폼 금액만 사용'], ['item', '누락 시 강좌별 내세 계산']], showIf: (s) => ['niceDll','niceVcat'].includes(s.card.mode), help: '기관과 VAN사가 확인한 방식만 사용하세요. 원본 DLL 방식은 VCAT 설정을 바꾸지 않아요.' },
+      { key: 'card.signatureMode', label: '서명 방식', type: 'choice', options: [['screen', '화면 서명'], ['pad', '서명패드']], showIf: s => ['niceDll','niceVcat'].includes(s.card.mode),
+        help: s => s.card.signatureMode === 'pad' ? 'NICE에 등록된 서명패드를 사용해요. 포트와 통신 속도를 먼저 확인해 주세요.' : 'NICE에서 서명을 요청할 때 키오스크 화면에 서명창이 떠요. 저장한 뒤 아래에서 서명 설정을 확인해 주세요.' },
+      { key: 'card.vatPolicy', eng: true, label: 'NICE 부가세', type: 'choice', options: [['server', '플랫폼 금액만 사용'], ['item', '누락 시 강좌별 내세 계산']], showIf: (s) => ['niceDll','niceVcat'].includes(s.card.mode), help: '기관과 VAN사가 확인한 방식만 사용하세요.' },
       { key: 'card.cultureTerminalId', label: '문화비 전용 단말기 번호', type: 'secret', digits: 10, showIf: s => ['niceDll','niceVcat'].includes(s.card.mode) && !s.card.clearCultureTerminalId,
         help: s => (s.card.cultureTerminalRegistered ? '기기에 등록됨. ' : '') + '통합플랫폼 번호가 비어 있을 때 쓰는 영문·숫자 10자리입니다. 비워 두면 유지합니다.' },
       { key: 'card.clearCultureTerminalId', label: '기기 등록 번호 삭제', type: 'toggle', showIf: s => ['niceDll','niceVcat'].includes(s.card.mode) && s.card.cultureTerminalRegistered, help: '저장하면 기기에서 지웁니다. 플랫폼에 등록된 번호는 유지합니다.' },
@@ -150,6 +152,7 @@
       if (p.key && (!/^[0-9a-fA-F]{64}$/.test(p.key) || /^0+$/.test(p.key))) return ['regional', label + ' 연결 키는 64자리 16진수입니다.'];
       if (!Number.isInteger(p.port) || p.port < 1024 || p.port > 65535) return ['regional', label + ' 포트는 1024부터 65535까지 입력해 주세요.'];
     }
+    if (s.card.zeroPay.enabled && s.card.zeroPayReader === 'pad' && s.card.signatureMode === 'screen') return ['card', '제로페이 스캐너가 서명패드로 설정돼 있어요. 서명패드를 선택하거나 지역화폐에서 스캐너를 바꿔 주세요.'];
     if (s.card.zeroPay.enabled && s.card.zeroPayReader !== 'agent' && s.card.mode !== 'niceDll') return ['regional', '제로페이 직접 연결은 NICE 원본 DLL 방식에서만 사용할 수 있습니다.'];
     if (s.card.seoulPay.dealType && s.card.seoulPay.dealType === s.card.zeroPay.dealType) return ['regional', '서울Pay+와 제로페이의 수납 구분을 구별할 수 없습니다.'];
     if (s.card.clearLocalTerminalId) s.card.localTerminalId = '';
@@ -371,6 +374,7 @@
         h('h3', null, sec.title), h('p', { class: 'kka-desc' }, sec.desc),
         fields.length ? h('div', { class: 'kka-card' }, fields.map(fieldEl)) : null,
         sec.test && eng ? testRow(sec.test) : null,
+        sec.id === 'card' && ['niceDll','niceVcat'].includes(form.card.mode) ? testRow({target:'signature',label:'서명 설정 확인'}) : null,
         ...providers.map(([id, label]) => sec.id === 'regional' && form.card[id].enabled ? testRow({target:id,label:label+' 연결 확인'}) : null),
         sec.id === 'card' && ['niceDll','niceVcat'].includes(form.card.mode) && form.member.mode === 'platform' ? testRow({target:'platform',label:'단말기 등록 확인'}) : null,
         sec.custom === 'refunds' ? refundsEl() : null,
@@ -391,7 +395,7 @@
     function fieldEl(f) {
       const v = on(form, f.key);
       const id = 'kka-' + f.key.replace(/\./g, '-');
-      const set = (val, rerender) => { R.setPath(form, f.key, val); if (rerender) render(); else chrome(); };
+      const set = (val, rerender) => { if (f.key.startsWith('card.')) delete results.signature; R.setPath(form, f.key, val); if (rerender) render(); else chrome(); };
       const label = h('span', { class: 'kka-label', id: id + '-l' }, f.label);
       const help = f.help ? h('span', { class: 'kka-help' }, typeof f.help === 'function' ? f.help(form) : f.help) : null;
       if (f.type === 'toggle') {
@@ -687,7 +691,7 @@
         render();
       };
       const btn = h('button', { class: 'kk-btn kk-btn--ghost', disabled: !!(r && r.pending), onclick: run }, icon('refresh'), t.label);
-      const out = !r ? h('span', { class: 'kka-result' }, '저장하기 전에 지금 입력한 값으로 시험할 수 있어요.')
+      const out = !r ? h('span', { class: 'kka-result' }, t.target === 'signature' ? '저장한 서명 방식을 기기에 적용하고 설정을 확인해요. 결제는 진행하지 않아요.' : '저장하기 전에 지금 입력한 값으로 시험할 수 있어요.')
         : r.pending ? h('span', { class: 'kka-result' }, r.message || '확인하는 중…')
           : h('span', { class: 'kka-result ' + (r.ok ? 'is-ok' : 'is-err') }, icon(r.ok ? 'checkBold' : 'alert'), r.message || (r.ok ? '정상이에요.' : '실패했어요.'));
       return h('div', { class: 'kka-test' }, btn, out);

@@ -44,7 +44,7 @@
       comma: { survey: defaultSurvey(), maxAge: 24 }, // maxAge: 콤마 회원가입 나이 상한 (만 나이)
       card: {
         mode: 'off', agentUrl: 'http://127.0.0.1:8090', van: 'KICC', vanOther: '', terminalId: '',
-        readerPort: 'COM5', readerBaud: 9600, vatPolicy: 'server',
+        readerPort: 'COM5', readerBaud: 9600, vatPolicy: 'server', signatureMode: 'screen',
         cultureSplit: false, cultureTerminalId: '', clearCultureTerminalId: false, cultureTerminalRegistered: false,
         localCard: false, localTerminalId: '', clearLocalTerminalId: false, localTerminalRegistered: false,
         seoulPay: {enabled:false, merchant:'', dealType:'', port:8091, paired:false},
@@ -464,7 +464,9 @@
             }
             const stage = data.method === 'local' ? '지역화폐 카드' : data.count > 1 ? data.current + ' / ' + data.count + '  ' + (data.culture ? '문화비' : '일반') : data.culture ? '문화비' : '카드';
             panel.lastChild.textContent = data.reversing ? '첫 번째 승인을 취소하는 중입니다. 단말기 안내를 따라 주세요.' :
-              stage + ' ' + Number(data.amount).toLocaleString('ko-KR') + '원 · 단말기 안내에 따라 카드를 넣어 주세요.';
+              stage + ' ' + Number(data.amount).toLocaleString('ko-KR') + '원 · 단말기 안내에 따라 카드를 넣어 주세요.' +
+              (data.signature === 'screen' ? ' 서명창이 뜨면 화면에 서명해 주세요.' :
+                data.signature === 'pad' ? ' 서명을 요청하면 서명패드를 사용해 주세요.' : '');
           }
         }
         if (event === 'settings.changed') apply(data);

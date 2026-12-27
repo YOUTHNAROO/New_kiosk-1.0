@@ -173,6 +173,13 @@ public sealed class KioskConfig
         // 실제 시리얼 포트 소유자는 NICE VCAT이다.
         public string ReaderPort { get; set; } = "COM5";
         public int ReaderBaud { get; set; } = 9600;
+        // Prior versions could already use the pad to scan vouchers. Preserve that device on upgrade.
+        string? signatureMode;
+        public string SignatureMode
+        {
+            get => signatureMode ?? (ZeroPay?.Enabled == true && ZeroPayReader == "pad" ? "pad" : "screen");
+            set => signatureMode = value ?? "";
+        }
         public string VatPolicy { get; set; } = "server";
         public bool CultureSplit { get; set; }
         public string CultureTerminalId { get; set; } = "";
@@ -316,6 +323,9 @@ public sealed class KioskConfig
             if (!string.IsNullOrEmpty(part.Key) && !VoucherTerminal.ValidKey(part.Key))
                 return "상품권 연결 키는 64자리 16진수입니다.";
         }
+        if (Card.SignatureMode is not ("screen" or "pad")) return "서명 방식을 확인해 주세요.";
+        if (Card.IsNice && Card.SignatureMode == "screen" && Card.ZeroPay.Enabled && Card.ZeroPayReader == "pad")
+            return "화면 서명과 제로페이 서명패드 스캔을 함께 사용할 수 없습니다. 서명 방식 또는 스캐너를 변경하세요.";
         if (Card.ZeroPayReader is not ("agent" or "reader" or "pad") ||
             Card.ZeroPay.Enabled && Card.ZeroPayReader != "agent" && Card.Mode != "niceDll")
             return "제로페이 직접 연결은 NICE 원본 DLL 방식에서만 사용할 수 있습니다.";
