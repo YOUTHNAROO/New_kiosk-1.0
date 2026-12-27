@@ -190,6 +190,13 @@ public sealed partial class ServerClient : IDisposable
         finally { running = 0; }
     }
 
+    internal async Task<JsonNode> ReadGuideAsync()
+    {
+        using var response = await Send(HttpMethod.Get, "/api/kiosk/room-guide", null);
+        response.EnsureSuccessStatusCode();
+        return await response.Content.ReadFromJsonAsync<JsonObject>() ?? throw new KioskException("공간 운영 정보를 받지 못했습니다.");
+    }
+
     async Task SyncRoomPhotosAsync()
     {
         const string url = "/api/kiosk/room-photos";

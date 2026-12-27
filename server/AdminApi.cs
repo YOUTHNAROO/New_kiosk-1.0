@@ -20,6 +20,7 @@ public static class AdminApi
 
         ExitPlans.Register(g);
         RoomPhotos.Register(g, admin: true);
+        RoomGuide.Register(g, admin: true);
 
         // ---- 키오스크 ----
 

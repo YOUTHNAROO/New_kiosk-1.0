@@ -1661,3 +1661,57 @@
 .kk[data-contrast='high'] .fg-walk-panel .fg-itinerary button[aria-pressed='true'] .fg-icon {
   color: #000;
 }
+
+/* Public room details, schedules and route handoff. */
+.fg .fg-room-row .fg-room-main {gap:14px; padding-inline:21px 15px;}
+.fg .fg-room-row .fg-room-info {
+  border:0; margin:8px 10px 8px 0; padding:0 8px;
+  flex:none; width:202px; background:var(--fg-light); color:var(--fg-blue);
+  justify-content:center; flex-direction:column; gap:6px; border-radius:13px;
+}
+.fg .fg-room-info span {display:flex;align-items:center;gap:8px;white-space:nowrap}
+.fg .fg-room-info .fg-icon {width:30px;height:30px;color:currentColor}
+.fg-state {display:inline-flex; align-items:center; gap:8px; color:var(--kk-ink-2);font-size:var(--kk-fs-xs);font-weight:750}
+.fg-state:empty {display:none}
+.fg-state:before {content:"";width:12px;height:12px;background:currentColor;border-radius:50%}
+.fg-state[data-tone=open] {color:#006749}
+.fg-state[data-tone=stop] {color:#a02434}
+.fg-state[data-tone=busy] {color:#844400}
+.kk[data-contrast=high] .fg-state {color:var(--kk-primary)}
+.fg-photo-dialog {gap:22px}
+.fg-photo-dialog > h2, .fg-photo-dialog .kk-modal__actions {flex:none}
+.fg-photo-dialog img {max-height:830px; flex-shrink:0}
+.fg-info {min-height:0; overflow:auto; overscroll-behavior:contain; padding-right:6px; color:var(--kk-ink); word-break:keep-all; overflow-wrap:anywhere; font-size:var(--kk-fs-sm);line-height:1.38}
+.fg-info-heading,.fg-info dl,.fg-info dl div,.fg-time {display:flex;align-items:baseline;gap:16px}
+.fg-info-heading {justify-content:space-between;align-items:center;font-size:var(--kk-fs-body);margin-bottom:12px}
+.fg-info-heading:not(:first-child) {margin-top:22px;border-top:2px solid var(--kk-line);padding-top:20px}
+.fg-info-heading small,.fg-info .fg-state {font-size:var(--kk-fs-sm);font-weight:700}
+.fg-info p {margin:6px 0 10px;color:var(--kk-ink-2)}
+.fg-info dl {flex-wrap:wrap;margin:12px 0;column-gap:38px;row-gap:10px}
+.fg-info dt {color:var(--kk-ink-2);flex:none}
+.fg-info dd {font-weight:700;margin:0}
+.fg-time {padding:17px 14px; border-radius:14px; gap:20px}
+.fg-time time {font-variant-numeric:tabular-nums;font-weight:650;min-width:205px;white-space:nowrap}
+.fg-time span {flex:1;font-weight:700}
+.fg-time b {flex:none;font-size:var(--kk-fs-xs)}
+.fg-time[data-active=true] {background:var(--kk-primary-soft);color:var(--kk-primary)}
+.fg-mobile {text-align:center;font-size:var(--kk-fs-body);line-height:1.4;word-break:keep-all}
+.fg-mobile canvas {display:block;width:555px;height:555px;margin:28px auto;image-rendering:pixelated}
+.fg-mobile p {margin:18px 20px}
+.fg-photo-dialog .kk-btn:only-child {flex:1}
+.fg[data-view=walking] .fg-tray {grid-template-rows:var(--fg-tab) var(--fg-entry) var(--fg-quick) var(--fg-control) calc(3 * var(--fg-item) + 104px)}
+.fg-route-tools {display:grid;grid-template-columns:0.85fr 1.1fr 1.1fr;gap:14px}
+.fg .fg-route-tools button {height:var(--fg-quick); border:2px solid var(--fg-border);color:var(--fg-blue);gap:10px;font-size:var(--kk-fs-sm);white-space:nowrap;background:var(--fg-panel)}
+.fg .fg-route-tools button[aria-pressed=true] {background:var(--fg-blue);color:var(--fg-panel)}
+.fg .fg-route-tools .fg-icon {width:35px;height:35px}
+.kk[data-text=large] .fg .fg-route-tools button {font-size:31px}
+.kk[data-text=large] .fg .fg-room-info .fg-state {font-size:25px}
+
+.fg .fg-pager .fg-size {padding:0 17px;margin-left:6px}
+.fg-photo-dialog .kk-btn[hidden] {display:none}
+.fg-photo-dialog .kk-modal__actions:has(.kk-btn--ghost:not([hidden])) .kk-btn {font-size:var(--kk-fs-body);min-width:0;flex:1;padding:0 12px;gap:8px}
+.fg-photo-dialog .kk-modal__actions:has(.kk-btn--ghost:not([hidden])) .kk-btn--ghost {flex:1.45}
+.fg-today .fg-time {display:flex;align-items:center;width:100%;padding:22px 12px;text-align:left;border-top:2px solid var(--kk-line);font-size:var(--kk-fs-sm);line-height:1.36}
+.fg-today .fg-time small {display:block;color:var(--kk-ink-2);font-size:var(--kk-fs-xs)}
+.fg-today .fg-time .fg-icon {flex:none}
+.fg-today .fg-time span {min-width:0;overflow-wrap:anywhere;word-break:keep-all}

@@ -638,7 +638,7 @@ export function create(stage, floors, actions) {
     if (state.names)
       for (const r of order) {
         if (config.mode && r.c === 'gate') continue;
-        if (!r.n || r === state.sel || config.matches.some((t) => t.raw === r)) continue;
+        if (!r.n || r.n === 'EPS' || r === state.sel || config.matches.some((t) => t.raw === r)) continue;
         const m = mid(r),
           [x, y] = at(m[0], r.lift || (r.ic ? WH * 0.4 : 10), m[1]);
         const u = S * (r.fs || (r.ic ? 18 : 26));

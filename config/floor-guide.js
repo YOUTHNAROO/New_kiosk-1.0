@@ -5,6 +5,10 @@
   const button = (name, run, props, ...content) =>
     h('button', { type: 'button', 'aria-label': name, onclick: run, ...props }, content.length ? content : name);
   const paths = {
+    calendar: 'M4 5h16v16H4ZM4 10h16M8 3v4M16 3v4M8 14h1M12 14h1M16 14h1M8 17h1M12 17h1',
+    info: 'M12 3a9 9 0 1 0 0 18 9 9 0 1 0 0-18M12 11v5M12 7.5v.2',
+    access: 'M10 3a2 2 0 1 0 0 4 2 2 0 1 0 0-4M10 7l1 7h6l3 6 2-1M11 10h5M6 11a6 6 0 1 0 9 6',
+    phone: 'M7 2h10q2 0 2 2v16q0 2-2 2H7q-2 0-2-2V4q0-2 2-2M10 5h4M11 19h2',
     search: 'M17 10a7 7 0 1 1-14 0 7 7 0 1 1 14 0ZM15 15l6 6',
     keys: 'M4 5h16q2 0 2 2v10q0 2-2 2H4q-2 0-2-2V7q0-2 2-2ZM6 9h.1M10 9h.1M14 9h.1M18 9h.1M6 12h.1M10 12h.1M14 12h.1M18 12h.1M8 15.5h8',
     pin: 'M20 10c0 5-8 12-8 12S4 15 4 10a8 8 0 1 1 16 0ZM15 10a3 3 0 1 0-6 0 3 3 0 1 0 6 0Z',
@@ -177,6 +181,10 @@
         clear();
         try {
           journey = global.NarooWalk.route(floors, here, f, r, kind);
+          if (info.liftOut && journey.legs.length > 1 && kind === 'lift') {
+            journey = global.NarooWalk.route(floors, here, f, r, 'stairs');
+            api.toast('엘리베이터 운행 중지로 계단 경로를 표시합니다.');
+          }
         } catch (error) {
           // 잘못된 도면으로 직선 안내를 만들지 않는다. 검색과 별도의 비상구 안내는 유지한다.
           console.warn('도면의 연결을 확인하세요.', error);
@@ -253,7 +261,7 @@
                 button(
                   name + ' 이용',
                   () => choose(room, to, true, key),
-                  { 'aria-pressed': String(key === kind) },
+                  { 'aria-pressed': String(key === kind), disabled:key === 'lift' && info.liftOut },
                   icon(key),
                   name,
                 ),
@@ -300,10 +308,16 @@
         fill(walkPanel, [
           top,
           actions,
+          legs.length ? h('div',{class:'fg-route-tools'},
+            button('공간 상세 정보',e=>showPhoto(e.currentTarget,room,to,roomPhoto(room)),{},icon('info'),'공간 정보'),
+            button('무장애 길찾기',e=>stepFree(e.currentTarget),{'aria-pressed':String(kind==='accessible')},
+              icon('access'),kind==='accessible'?'무장애 안내 중':'무장애 길찾기'),
+            button('모바일 길찾기',e=>showMobile(e.currentTarget),{},icon('phone'),'모바일 길찾기'),
+          ) : null,
           h(
             'div',
             { class: 'fg-direction', 'aria-live': 'polite' },
-            icon(start ? kind : leg ? 'target' : 'pin'),
+            icon(start ? (kind === 'stairs' ? 'stairs' : 'lift') : leg ? 'target' : 'pin'),
             h('span', null, text),
           ),
           legs.length ? steps : null,
@@ -363,7 +377,7 @@
       function pickRoom(r) {
         if (r.restricted) return;
         const src = roomPhoto(r);
-        if (r.exitIndex >= 0 || !src) return choose(r, floor, !!filter);
+        if (r.exitIndex >= 0 || (!src && !info.profile(r))) return choose(r, floor, !!filter);
         const from = stage.contains(document.activeElement) ? document.activeElement : stage;
         showPhoto(from, r, floor, src);
       }
@@ -657,68 +671,175 @@
         expanded = !expanded;
         page = Math.floor(anchor / pageSize());
         draw();
-        pager.querySelector('.fg-size')?.focus({ preventScroll: true });
+        pager.querySelector('.fg-size[aria-expanded]')?.focus({ preventScroll: true });
       }
-      let dismissPhoto = null;
-      // The 3D map opens on pointerup. Don't send the subsequent synthetic click to the new dialog.
+      let refreshDialog = null;
+      let closeDialog = null;
+      const info = global.KioskKit.roomInfo.create(api, refreshGuide);
+      const guide = global.NarooGuide;
+      function paintState(el, r) {
+        const value = info.info(r);
+        el.textContent = value.p || value.tone !== 'quiet' ? value.status : '';
+        el.dataset.tone = value.tone;
+      }
+      function refreshGuide() {
+        list.querySelectorAll('[data-room-state]').forEach(el => {
+          const room = floor.rooms.find(r => r.photoKey === el.dataset.roomState);
+          if (room) paintState(el,room);
+        });
+        if (journey?.legs.length) {
+          const blocked = journey.kind === 'accessible' && guide.accessible(journey,here,info.data);
+          const outage = info.liftOut && journey.legs.length > 1 && journey.kind !== 'stairs';
+          if (blocked || outage) {
+            closeDialog?.(false);
+            finishWalk();
+            api.toast(blocked || '엘리베이터 운행이 중지되어 경로 안내를 종료했습니다.');
+            return;
+          }
+          const lift = walkPanel.querySelector('[aria-label="엘리베이터 이용"]');
+          if (lift) lift.disabled = info.liftOut;
+        }
+        refreshDialog?.();
+      }
+      // The 3D map opens on pointerup. Don't send the synthetic click to the new dialog.
       stage.addEventListener('touchend', (e) => {
-        if (dismissPhoto && e.cancelable) e.preventDefault();
+        if (closeDialog && e.cancelable) e.preventDefault();
       }, { passive: false });
-      function showPhoto(trigger, r, f, src) {
-        if (dismissPhoto || sheet) return;
+      function dialogFor(trigger, title, content, action, refresh) {
+        if (closeDialog || sheet) return;
         pause();
-        const label = roomLabel(f, r);
         const { root, layer } = api.kiosk;
         const background = [...root.children].filter((el) => el !== layer && !el.inert);
-        const close = button('닫기', () => dismissPhoto(), { class: 'kk-btn kk-btn--secondary' }, icon('close'), '닫기');
-        const go = button(
-          '길찾기',
-          () => {
-            dismissPhoto(false);
-            choose(r, f);
-            walkPanel.querySelector('button:enabled')?.focus({ preventScroll: true });
-          },
-          { class: 'kk-btn kk-btn--primary' },
-          icon('pin'),
-          '길찾기',
-        );
-        const dialog = h(
-          'section',
-          { class: 'fg-photo-dialog', role: 'dialog', 'aria-modal': 'true', 'aria-label': floorLabel(f.id) + ' ' + label + ' 사진' },
-          h('h2', null, h('span', null, f.id), label),
-          h('img', {
-            src,
-            alt: label + ' 사진',
-            draggable: 'false',
-            onerror: (e) => e.currentTarget.replaceWith(h('p', { role: 'status' }, '사진을 불러올 수 없습니다.')),
-          }),
-          h('div', { class: 'kk-modal__actions' }, close, go),
-        );
-        const overlay = h('div', { class: 'kk-scrim fg-photo-overlay' }, dialog);
-        dismissPhoto = (restoreFocus = true) => {
+        const close = button('닫기', () => closeDialog(), { class: 'kk-btn kk-btn--secondary' }, icon('close'), '닫기');
+        const dialog = h('section', {
+          class:'fg-photo-dialog',role:'dialog','aria-modal':'true','aria-label':title,
+        },content,h('div',{class:'kk-modal__actions'},close,action));
+        const overlay = h('div',{class:'kk-scrim fg-photo-overlay'},dialog);
+        refreshDialog = refresh;
+        closeDialog = (restoreFocus = true) => {
           overlay.remove();
           background.forEach((el) => { el.inert = false; });
-          dismissPhoto = null;
-          if (restoreFocus) trigger.focus({ preventScroll: true });
+          closeDialog = refreshDialog = null;
+          if (restoreFocus) trigger.focus({ preventScroll:true });
         };
         dialog.onmousedown = (e) => {
           if (!e.target.closest('button')) e.preventDefault();
         };
-        overlay.onclick = (e) => {
-          if (e.target === overlay) dismissPhoto();
-        };
+        overlay.onclick = (e) => { if (e.target === overlay) closeDialog(); };
         overlay.onkeydown = (e) => {
           if (e.key === 'Escape') {
             e.preventDefault();
-            dismissPhoto();
+            closeDialog();
           } else if (e.key === 'Tab') {
             e.preventDefault();
-            (e.target === close ? go : close).focus();
+            const controls = [...dialog.querySelectorAll('button:enabled')];
+            controls[(controls.indexOf(e.target)+(e.shiftKey ? -1 : 1)+controls.length)%controls.length].focus();
+          } else if (e.key === 'PageDown' || e.key === 'PageUp') {
+            e.preventDefault();
+            dialog.querySelector('.fg-info')?.scrollBy(0,e.key === 'PageDown'?280:-280);
           }
         };
         background.forEach((el) => { el.inert = true; });
         layer.append(overlay);
-        close.focus({ preventScroll: true });
+        close.focus({ preventScroll:true });
+      }
+      function showPhoto(trigger, r, f, src) {
+        const label = roomLabel(f,r);
+        const detail = h('section',{class:'fg-info','aria-label':'공간 운영 정보'});
+        const direct = button('무장애 길찾기',()=>{
+          closeDialog(false);
+          choose(r,f,true,'accessible');
+          walkPanel.querySelector('button:enabled')?.focus({preventScroll:true});
+        },{class:'kk-btn kk-btn--ghost'},icon('access'),'무장애 길찾기');
+        const refresh = () => {
+          info.render(detail,r);
+          const approved = info.data?.rooms[r.photoKey]?.approved.includes(guide.key(here));
+          const ready = approved && !guide.accessible(global.NarooWalk.route(floors,here,f,r,'accessible'),here,info.data);
+          direct.hidden = direct.disabled = !ready;
+        };
+        refresh();
+        const go = button('길찾기',()=>{
+          closeDialog(false);
+          choose(r,f);
+          walkPanel.querySelector('button:enabled')?.focus({preventScroll:true});
+        },{class:'kk-btn kk-btn--primary'},icon('pin'),'길찾기');
+        dialogFor(trigger,floorLabel(f.id)+' '+label+(src?' 사진':' 상세 정보'),[
+          h('h2',null,h('span',null,f.id),label),
+          src ? h('img',{src,alt:label+' 사진',draggable:'false',
+            onerror:(e)=>e.currentTarget.replaceWith(h('p',{role:'status'},'사진을 불러올 수 없습니다.'))}) : null,
+          detail,
+        ],[go,direct],refresh);
+      }
+      function showMobile(trigger) {
+        const url = info.data?.mobileUrl;
+        const name = journey.to.id + ' ' + roomLabel(journey.to,journey.room);
+        const canvas = h('canvas',{role:'img','aria-label':'모바일 길찾기 QR 코드'});
+        try {
+          const payload = guide.mobile(journey,here,url);
+          global.KioskQR.qrDrawCanvas(global.KioskQR.qrEncode(payload),canvas);
+        } catch {
+          api.toast('휴대폰 안내를 만들 수 없습니다. 안내데스크에 문의하세요.');
+          return;
+        }
+        dialogFor(trigger,'모바일 길찾기',[
+          h('h2',null,url?'모바일 길찾기':'휴대폰으로 경로 요약 받기'),
+          h('div',{class:'fg-mobile'},h('strong',null,name),canvas,
+            h('p',null,url?'휴대폰 카메라로 QR 코드를 스캔하면 층별 지도가 열립니다.':'휴대폰 카메라로 스캔하면 출발 층과 이동 방법을 글로 볼 수 있습니다.')),
+        ]);
+      }
+      function stepFree(trigger) {
+        const {to,room} = journey;
+        const test = global.NarooWalk.route(floors,here,to,room,'accessible');
+        const reason = guide.accessible(test,here,info.data);
+        if (reason) {
+          dialogFor(trigger,'무장애 길찾기',[h('h2',null,'무장애 길찾기'),
+            h('div',{class:'fg-mobile'},h('strong',null,to.id+' '+roomLabel(to,room)),h('p',null,reason),
+              h('p',null,'이동에 도움이 필요하면 안내데스크에 문의하세요.'))]);
+          return;
+        }
+        choose(room,to,true,'accessible');
+      }
+      function daySchedule(trigger) {
+        const f = floor;
+        const body = h('section',{class:'fg-info fg-today'});
+        let signature = '';
+        function refresh() {
+          const time = info.now();
+          const rows = [];
+          let missing = false;
+          for (const r of rooms(f)) {
+            if (!info.profile(r)) continue;
+            const status = info.info(r);
+            missing ||= status.missing;
+            for (const event of status.timeline) rows.push({ r, event });
+          }
+          rows.sort((a,b)=>a.event.start.localeCompare(b.event.start));
+          const next = JSON.stringify([time,missing,info.fresh(),rows.map(v=>[v.r.photoKey,v.event])]);
+          if (signature === next) return;
+          signature = next;
+          const focus = document.activeElement?.dataset.slot;
+          const scroll = body.scrollTop;
+          fill(body,[
+            h('p',null,time.date+' · '+(info.fresh() ? '일정을 누르면 공간 정보가 열립니다.' : '실시간 일정을 확인할 수 없습니다.')),
+            missing ? h('p',null,'일부 예약 정보는 안내데스크에서 확인해 주세요.') : null,
+            ...rows.map(({r,event:e})=>{
+              const active = e.start<=time.time && time.time<e.end;
+              return button(roomLabel(f,r)+' '+e.start+' '+e.title,()=>{
+                closeDialog(false);
+                showPhoto(trigger,r,f,roomPhoto(r));
+              },{class:'fg-time','data-active':String(active),'data-slot':r.photoKey+'-'+e.start},
+              h('time',null,e.start+' – '+e.end),
+              h('span',null,h('small',null,roomLabel(f,r)),e.title),
+              h('b',null,active?'진행 중':time.time<e.start?'예정':'종료'),icon('next'));
+            }),
+            !rows.length && info.fresh() ? h('p',null,'이 층에 등록된 오늘 일정이 없습니다.') : null,
+          ]);
+          if (focus) (body.querySelector('[data-slot="'+focus+'"]') ||
+            body.closest('[role=dialog]')?.querySelector('.kk-btn'))?.focus({preventScroll:true});
+          body.scrollTop = scroll;
+        }
+        refresh();
+        dialogFor(trigger,'오늘의 공간 일정',[h('h2',null,h('span',null,f.id),'오늘의 공간 일정'),body],null,refresh);
       }
       function roomRow(r, i) {
         const f = floor;
@@ -733,7 +854,12 @@
         );
         if (filter) return main;
         const row = h('div', { class: 'fg-room-row' }, main);
+        if (r.exitIndex >= 0) return row;
         const src = roomPhoto(r);
+        const state = h('small', {class:'fg-state','data-room-state':r.photoKey});
+        paintState(state,r);
+        row.append(button(label+' 상세 정보',e=>showPhoto(e.currentTarget,r,f,src),
+          {class:'fg-room-info','aria-haspopup':'dialog'},h('span',null,icon('info'),'상세 정보'),state));
         if (!src) return row;
         const open = button(
           label + ' 사진 크게 보기',
@@ -765,6 +891,8 @@
                 icon('close'),
               )
             : null,
+          !filter ? button('오늘의 공간 일정',e=>daySchedule(e.currentTarget),
+            {class:'fg-size fg-day','aria-haspopup':'dialog'},icon('calendar'),'오늘 일정') : null,
           !filter && found.length > 2
             ? button(expanded ? '지도 보기' : '목록 펼치기', toggleDirectory,
                 { class: 'fg-size', 'aria-expanded': String(expanded) },
@@ -1003,10 +1131,11 @@
       api.onLeave(() => {
         pause();
         observer.disconnect();
-        dismissPhoto?.(false);
+        closeDialog?.(false);
         sheet?.remove();
         scene?.dispose();
       });
+      info.poll();
       if (active) choose(active, floor, true);
       else draw();
       return root;

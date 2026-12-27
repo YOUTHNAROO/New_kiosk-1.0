@@ -311,7 +311,10 @@
   function route(floors, here, to, room, kind = 'lift') {
     const origin = floors.find((f) => f.id === here.floor);
     const result = { to, room, kind, legs: [], tip: '연결된 통로를 찾지 못했습니다. 안내데스크에 문의하세요.' };
-    if (revision !== 2 || !origin || !to.rooms.includes(room) || room.restricted || !['lift', 'stairs'].includes(kind)) return result;
+    if (revision !== 2 || !origin || !to.rooms.includes(room) || room.restricted || !['lift', 'stairs', 'accessible'].includes(kind)) return result;
+    const stepFree = kind === 'accessible';
+    const transfer = stepFree ? 'lift' : kind;
+    if (stepFree && (room.name === '계단' || room.raw.c === 'tech' || room.exitIndex >= 0)) return result;
     let end = to,
       stop = layout(to).stops.get(room);
     if (
@@ -333,15 +336,15 @@
       stop = layout(end).stops.get(end.rooms.find((r) => r.name === '수영장 입구'));
       result.viaPool = true;
     }
-    if (!stop) return result;
+    if (!stop || (stepFree && (result.viaPool || stop.tip))) return result;
     const legs = [];
     let start = here.point;
     if (origin !== end) {
-      const board = layout(origin).access[kind];
+      const board = layout(origin).access[transfer];
       const first = path(origin, start, board);
       if (!first) return result;
       legs.push({ floor: origin, points: first, target: board.room });
-      start = layout(end).access[kind];
+      start = layout(end).access[transfer];
       result.direction = floors.indexOf(origin) < floors.indexOf(end) ? '올라가세요' : '내려가세요';
     }
     const last = path(end, start, stop);

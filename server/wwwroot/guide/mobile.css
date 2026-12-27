@@ -1,0 +1,20 @@
+* {box-sizing:border-box}
+body {margin:0; color:#152342; background:#f1f5fc; font-family:system-ui,sans-serif; word-break:keep-all; --kk-primary:#224fce; --kk-on-primary:white}
+main {max-width:680px; margin:auto; padding:24px 16px 48px}
+header {font-size:18px; color:#204bc3; font-weight:900}
+header span {margin-left:8px; color:#475675; font-size:15px}
+h1 {font-size:28px; letter-spacing:-.04em; margin:24px 0 6px}
+h2 {font-size:19px; margin:0 0 14px}
+p,footer,small {display:block; color:#465772; line-height:1.55; margin:0 0 16px}
+nav {display:flex; gap:10px}
+button {background:white; color:#173161; border:1px solid #cdd8ea; min-height:50px; width:100%; padding:10px; font:inherit; font-weight:700; border-radius:14px}
+button[aria-pressed=true], .next {background:#224fce; color:white}
+section {padding:18px 14px; margin:14px 0; border-radius:20px; background:white}
+.diagram {overflow:auto; background:#f2f6fc; border-radius:12px; margin-bottom:14px; max-height:60vh}
+.diagram svg {height:auto; width:100%; pointer-events:none}
+.diagram.expanded svg {width:245%}
+.fg-map .fg-walk .outline {stroke-width:9}
+.fg-map .fg-walk .track {stroke-width:7}
+.fg-map .fg-walk .flow {stroke-width:4}
+section p, section .next {margin:12px 0 0}
+footer {font-size:14px; padding:0 6px}

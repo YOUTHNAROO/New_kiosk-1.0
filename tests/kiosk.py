@@ -335,6 +335,7 @@ with sync_playwright() as p:
  expect(page.locator('.fg-rooms .fg-room-main')).to_have_count(2)
  photos=page.locator('.fg-rooms img')
  expect(photos).to_have_count(2)
+ photos.evaluate_all('imgs=>Promise.all(imgs.map(i=>i.decode()))')
  assert photos.evaluate_all('imgs=>imgs.every(i=>i.naturalWidth>0 && i.x>i.closest(".fg-room-row").querySelector(".fg-room-main span").getBoundingClientRect().right)')
  assert page.locator('.fg-room-row').first.bounding_box()['width']>940
  assert page.locator('.fg-rooms .fg-room-main').first.get_attribute('aria-label')=='청소년자유공간(콤마)'
@@ -579,6 +580,7 @@ with sync_playwright() as p:
  tap('길찾기 종료');tap('3F')
  restricted=page.locator('.fg-map .fg-restricted')
  expect(restricted).to_have_count(1)
+ expect(restricted.locator('text')).to_have_count(0)
  assert restricted.get_attribute('role') is None and restricted.get_attribute('tabindex') is None
  assert restricted.evaluate("e=>getComputedStyle(e.querySelector('polygon')).fill")=='rgb(134, 134, 134)'
  print('desk and 2D fallback OK')

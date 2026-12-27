@@ -20,6 +20,7 @@ public static class KioskApi
 
         g.MapPost("/heartbeat", Heartbeat);
         RoomPhotos.Register(g, admin: false);
+        RoomGuide.Register(g, admin: false);
 
         g.MapGet("/ads", (HttpContext ctx, Stores s) =>
         {

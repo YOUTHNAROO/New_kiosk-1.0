@@ -609,6 +609,7 @@ const ROUTES = {
   kiosks: { title: '키오스크', icon: 'kiosk', render: pageKiosks },
   ads: { title: '광고', icon: 'ads', render: pageAds },
   map: { title: '배치도 관리', icon: 'kiosk', render: pageWayfinding },
+  spaces: { title: '공간 운영', icon: 'clock', render: pageSpaces },
   photos: { title: '공간 사진', icon: 'camera', render: pageRoomPhotos },
   updates: { title: '온라인 업데이트', icon: 'update', render: pageUpdates },
   payments: { title: '결제 현황', icon: 'pay', render: pagePayments },
@@ -2190,6 +2191,120 @@ async function roomThumbnail(file) {
     }
     throw new Error('사진을 줄이지 못했습니다. 더 작은 사진을 선택하세요.');
   } finally { URL.revokeObjectURL(src); }
+}
+
+async function pageSpaces(main, ctx) {
+  const url = '/api/room-guide';
+  const guide = window.NarooGuide;
+  const floors = window.NarooMap.configuredFloors();
+  const rooms = floors.flatMap(f => f.rooms.filter(r => !r.restricted && !(r.exitIndex >= 0)).map(r => {
+    const same = f.rooms.filter(v => v.name === r.name);
+    return { f, r, id:r.photoKey, label:f.id + ' ' + r.name + (same.length > 1 ? ' ' + (same.indexOf(r)+1) : '') };
+  }));
+  let [data, devices] = await Promise.all([api('GET',url), api('GET','/api/kiosks')]);
+  if (!ctx.alive()) return;
+  const floor = select([['','전체 층'],...floors.map(f => [f.id,f.id+' · '+f.name])],'1F',{'aria-label':'운영 정보 층'});
+  const query = input({type:'search',placeholder:'공간명 검색','aria-label':'운영 정보 공간명'});
+  const count = h('strong',{role:'status'});
+  const rows = h('div',{class:'card space-list'});
+  const banner = h('div',{class:'space-summary'});
+  async function save(path, body) {
+    data = await api('PUT',url+path,body);
+    if (ctx.alive()) { draw(); toast('공간 운영 정보를 저장했습니다.'); }
+  }
+  function settings() {
+    const version = data.version;
+    const mobile = input({type:'url',value:data.mobileUrl,maxlength:112,placeholder:'https://…/guide/'});
+    const outage = switchBox('엘리베이터 운행 중지',data.liftOut);
+    formDialog({title:'모바일 길찾기와 엘리베이터',body:[
+      field('모바일 지도 HTTPS 주소',mobile,{hint:'휴대폰에서 열리는 공개 지도 주소만 입력하세요. 비워 두면 QR로 경로 요약을 전달합니다.'}),
+      h('p',{class:'hint'},'설치본의 wwwroot/guide 폴더만 공개하세요. 운영자 콘솔 주소나 인증 정보는 입력하지 마세요.'),
+      outage.el,h('p',{class:'hint'},'운행 중지 시 층간 무장애 안내를 중단하고 일반 경로에서 계단을 사용합니다.')],
+      onSubmit:()=>save('',{version,mobileUrl:mobile.value.trim(),liftOut:outage.input.checked})});
+  }
+  function edit({f,r,id,label}) {
+    const version = data.version;
+    const p = data.rooms[id] || {};
+    const summary = input({maxlength:100,value:p.summary,placeholder:'공개할 이용 방법 및 안내'});
+    const equipment = input({maxlength:80,value:p.equipment,placeholder:'보유 시설과 기자재'});
+    const capacity = input({type:'number',min:1,max:9999,value:p.capacity || ''});
+    const open = input({type:'time',value:p.open}), close = input({type:'time',value:p.close});
+    const status = select([['auto','일정과 운영 시간에 따라 자동'],['busy','이용 중'],['maintenance','점검 중'],['closed','이용 중지']],p.status || 'auto');
+    const booking = input({value:p.bookingId,maxlength:64,pattern:'[a-zA-Z0-9_\\-]+'});
+    const schedule = h('div',{class:'space-events'});
+    const items = new Map();
+    function append(e = {}) {
+      const date = input({type:'date',required:true,value:e.date || guide.clock().date,'aria-label':'일정 날짜'});
+      const start = input({type:'time',required:true,value:e.start,'aria-label':'시작 시각'});
+      const end = input({type:'time',required:true,value:e.end,'aria-label':'종료 시각'});
+      const title = input({value:e.title,required:true,maxlength:40,placeholder:'공개용 제목','aria-label':'일정 제목'});
+      const type = select([['class','수업'],['rental','대관'],['event','행사'],['maintenance','점검'],['closed','휴관']],e.type || 'class',{'aria-label':'일정 유형'});
+      const line = h('div',{class:'space-event'},date,start,end,type,title,
+        btn('삭제',{size:'sm',onClick:()=>{items.delete(line);line.remove();}}));
+      items.set(line,()=>({date:date.value,start:start.value,end:end.value,title:title.value.trim(),type:type.value}));
+      schedule.append(line);
+      if (!e.date) date.focus();
+    }
+    (p.events || []).forEach(append);
+    const choices = new Map();
+    for (const device of devices) {
+      const here = window.NarooMap.settings(device.settings?.wayfinding);
+      const key = guide.key(here);
+      if (choices.has(key)) continue;
+      const journey = window.NarooWalk.route(floors,here,f,r,'accessible');
+      if (!guide.candidate(journey)) continue;
+      const check = input({type:'checkbox',class:'',checked:p.approved?.includes(key)});
+      const name = here.floor + ' (' + here.point.join(', ') + ')';
+      const preview = h('div',{class:'space-legs'},journey.legs.map(leg=>h('div',null,
+        h('strong',null,leg.floor.id+' · '+leg.target.name),guide.diagram(leg))));
+      choices.set(key,{check,el:h('div',{class:'space-check'},
+        h('details',null,h('summary',null,name+' 경로 보기'),preview),
+        h('label',null,check,' '+name+' 출발 경로 현장 확인 완료'))});
+    }
+    formDialog({title:label,desc:'저장한 정보와 공개 일정은 모든 기기에 적용됩니다.',size:'dlg-lg',
+      body:[
+        h('div',{class:'grid2'},field('운영 상태',status),field('수용 인원',capacity),
+          field('매일 운영 시작',open),field('매일 운영 종료',close),
+          field('공간 설명',summary,{span:true}),field('보유 시설',equipment),
+          field('예약실 ID',booking,{hint:'기존 활동실 예약 시스템과 연결할 때만 입력하세요.'})),
+        h('div',{class:'dlg-group'},h('h3',null,'공개 일정'),btn('일정 추가',{icon:'plus',size:'sm',onClick:()=>append()})),
+        h('p',{class:'hint'},'한국 시간 기준입니다. 방문객이 볼 수 있는 프로그램명만 입력하고 개인 이름이나 연락처는 제외하세요.'),schedule,
+        h('div',{class:'dlg-group'},h('h3',null,'무장애 길찾기')),
+        h('p',{class:'hint'},'각 경로를 열어 문턱, 통로 폭, 경사, 엘리베이터를 현장에서 확인한 뒤 출발 위치별로 체크하세요. 확인을 취소하려면 체크를 해제하세요.'),
+        choices.size ? [...choices.values()].map(c=>c.el) : h('p',{class:'hint'},'확인할 수 있는 키오스크 출발 경로가 없습니다.')],
+      submitText:'운영 정보 저장',onSubmit:()=>save('/'+id,{version,room:{
+        summary:summary.value.trim(),equipment:equipment.value.trim(),capacity:Number(capacity.value),
+        open:open.value,close:close.value,status:status.value,bookingId:booking.value.trim(),
+        events:[...items.values()].map(fn=>fn()),approved:[...choices].filter(([,c])=>c.check.checked).map(([k])=>k)
+      }})});
+  }
+  function draw() {
+    const today = guide.clock();
+    const hits = rooms.filter(r=>(!floor.value || r.f.id===floor.value) && r.label.includes(query.value.trim()));
+    count.textContent = hits.length+'곳';
+    banner.replaceChildren(h('strong',null,today.date+' · 한국 시간'),pill(data.mobileUrl?'모바일 지도 연결':'QR 경로 요약','primary',false),
+      pill(data.liftOut?'엘리베이터 운행 중지':'엘리베이터 운행 설정',data.liftOut?'warn':'neutral',false));
+    rows.replaceChildren(...hits.map(item=>{
+      const p=data.rooms[item.id];
+      const info=guide.describe(p,today,null,true,false);
+      const status=p?.bookingId && info.status==='예약 확인 필요' ? '기기에서 예약 조회' : info.status;
+      const next=info.timeline.find(e=>e.end>today.time);
+      return h('article',{class:'space-row','aria-label':item.label},
+        h('div',null,h('strong',null,item.label),h('small',null,p?.open?p.open+' – '+p.close:'운영 시간 미등록')),
+        pill(status,info.tone==='open'?'success':info.tone==='stop'?'warn':'neutral',false),
+        h('div',null,'오늘 일정 '+info.timeline.length+'건',h('small',null,next?next.start+' '+next.title:'남은 공개 일정 없음')),
+        btn('운영 정보',{icon:'edit',size:'sm',onClick:()=>edit(item)}));
+    }));
+    if (!hits.length) rows.append(h('p',{class:'photo-empty'},'조건에 맞는 공간이 없습니다.'));
+  }
+  ctx.refresh=async()=>{ [data,devices]=await Promise.all([api('GET',url),api('GET','/api/kiosks')]); if(ctx.alive())draw(); };
+  floor.onchange=query.oninput=draw;
+  draw();
+  main.replaceChildren(h('div',{class:'page'},
+    pageHead('공간 운영','공간별 이용 정보와 공개 일정을 관리합니다. 예약 상태는 연결된 기기에서 확인합니다.',
+      btn('새로고침',{icon:'reload',onClick:()=>ctx.refresh().catch(e=>toast(e.message,'error'))}),
+      btn('길찾기 설정',{kind:'primary',icon:'settings',onClick:settings})),
+    banner,h('div',{class:'photo-filters'},floor,query,count),rows));
 }
 
 async function pageRoomPhotos(main, ctx) {

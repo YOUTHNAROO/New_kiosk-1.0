@@ -772,7 +772,7 @@
       if (!out) guide.append(svg('text', { x: tx, y: ty, class: 'fg-note' }, n));
     for (const r of f.rooms) {
       const active = r === selected;
-      const g = svg('g', r.restricted ? { class:'fg-room fg-restricted', 'aria-label':'EPS 설비실' } : {
+      const g = svg('g', r.restricted ? { class:'fg-room fg-restricted', 'aria-hidden':'true' } : {
         role: 'button',
         tabindex: 0,
         'aria-label': r.name,
@@ -782,6 +782,10 @@
       g.style.setProperty('--floor-color', roomPaint(r.raw));
       const [mx, my] = center(r);
       g.append(svg('polygon', { points: r.outline, class: 'fg-shape' }));
+      if (r.restricted) {
+        guide.append(g);
+        continue;
+      }
       if (r.name === '수영장') {
         for (const [type, x1, y1, x2, y2, n] of f.raw.props)
           if (type === 'pool') {
@@ -820,10 +824,6 @@
           ),
         ),
       );
-      if (r.restricted) {
-        guide.append(g);
-        continue;
-      }
       g.addEventListener('click', () => choose(r));
       g.addEventListener('keydown', (e) => {
         if (e.key === 'Enter' || e.key === ' ') {

@@ -53,13 +53,15 @@ internal static class ReleasePackage
             var missing = required.FirstOrDefault(name => !files.Contains(name));
             if (missing != null) return $"필수 파일이 없습니다. {missing}";
             // 길찾기 추가 전의 화면 패키지는 복구용으로 허용한다.
-            if (kind == "web" && !files.Contains("config/walking.js"))
+            if (kind == "web")
             {
                 var page = zip.Entries.First(e => e.FullName == "kiosk.html");
                 if (page.Length > 2 * 1024 * 1024) return "시작 페이지가 너무 큽니다.";
                 using var reader = new StreamReader(page.Open());
-                if (reader.ReadToEnd().Contains("config/walking.js", StringComparison.OrdinalIgnoreCase))
-                    return "필수 파일이 없습니다. config/walking.js";
+                var html = reader.ReadToEnd();
+                foreach (var script in new[] { "config/walking.js", "config/guide-data.js", "config/room-info.js" })
+                    if (!files.Contains(script) && html.Contains(script, StringComparison.OrdinalIgnoreCase))
+                        return "필수 파일이 없습니다. " + script;
             }
             return null;
         }

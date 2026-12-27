@@ -6,6 +6,7 @@ root=Path(__file__).resolve().parents[1]
 os.chdir(root)
 subprocess.run(['node','tests/plan.cjs'],check=True)
 subprocess.run(['node','tests/walking.cjs'],check=True)
+subprocess.run(['node','tests/guide.cjs'],check=True)
 subprocess.run(['dotnet','run','--project','tests/platform','-c','Release'],check=True)
 subprocess.run(['dotnet','build','server','-c','Release'],check=True)
 with tempfile.TemporaryDirectory() as tmp:
@@ -19,13 +20,13 @@ with tempfile.TemporaryDirectory() as tmp:
  app=subprocess.Popen(['dotnet','server/bin/Release/net10.0/MapoKiosk.Server.dll','--urls',url],
                       env=env,stdout=subprocess.DEVNULL)
  try:
-  for _ in range(150):
+  for _ in range(450):
    if app.poll() is not None:raise RuntimeError('서버 실행 실패')
    try:
     with urllib.request.urlopen(url,timeout=1):break
    except OSError:time.sleep(.2)
   else: raise RuntimeError('관리 서버 준비 시간 초과')
-  for test in ['console','kiosk']:
+  for test in ['console','guide','kiosk']:
    subprocess.run([sys.executable,'-u',f'tests/{test}.py'],check=True,env=env)
  finally:
   app.terminate()

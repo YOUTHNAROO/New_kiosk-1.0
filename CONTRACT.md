@@ -139,6 +139,14 @@
 - 기기는 `roomPhotoVersion`이 바뀌면 기기 키로 `GET /api/kiosk/room-photos`를 조회합니다. 새 사진만 `GET /api/kiosk/room-photos/{id}/{hash}`에서 받아 SHA-256을 확인합니다. 콘솔은 `GET /api/room-photos/{id}/{hash}`를 사용합니다. 저장 파일을 읽을 수 없으면 버전은 null이며 사진 API는 503입니다. 사진은 기기 설정과 출구 동기화에서 분리됩니다.
 - Windows 앱은 `roomPhotos.get`과 `roomPhotos.changed`로 공간 ID와 로컬 이미지 주소를 전달합니다. 실제 경로는 기기 미디어 폴더의 rooms 하위에 둡니다.
 
+### 공간 운영과 휴대폰 지도
+
+- 관리자는 `GET /api/room-guide`로 `version, mobileUrl, liftOut, rooms`를 조회합니다. `PUT /api/room-guide`로 현재 버전과 공개 지도 주소, 운행 중지 여부를 저장합니다. 동시 수정 시 409를 반환합니다.
+- `PUT /api/room-guide/{id}`는 공간 사진과 동일한 도면 ID, 현재 `version`과 `room`을 받습니다. EPS와 비상구는 제외됩니다. `action=reset`은 해당 정보를 제거합니다. `room`은 `summary, equipment, capacity, open, close, status, bookingId, events, approved`입니다. 운영 상태는 `auto, busy, maintenance, closed` 중 하나입니다.
+- 일정은 날짜(yyyy-MM-dd), 시작·종료(HH:mm), 제목과 유형을 `date, start, end, title, type`에 저장합니다. 유형은 `class, rental, event, maintenance, closed` 중 하나입니다. 한 공간에 최대 120건을 저장하며 구간의 끝은 포함하지 않습니다. `approved`는 `도면버전/층/x/y` 형태의 현장 확인 출발점 목록입니다.
+- 기기 인증이 필요한 `GET /api/kiosk/room-guide`를 Windows의 `roomGuide.get`에서 호출합니다. 서버 시각 `now`와 한국 시간 기준 당일 일정만 전달합니다. 연결된 예약실은 기존 `rooms.slots`를 읽습니다. 공개 UI에는 시간과 예약 여부만 사용합니다.
+- 공개용 정적 지도는 `#도면버전/층/x/y/공간ID/이동수단`을 해석합니다. 이동수단은 `lift, stairs, accessible` 중 하나입니다. 같은 버전의 보행 그래프로 경로를 다시 계산하고 잘못된 출발점, EPS와 출구, 불완전한 무장애 경로는 거부합니다. QR에 운영자 인증이나 거래 데이터는 없습니다.
+
 ## 3. 키오스크 → 서버
 
 ### `POST /api/kiosk/heartbeat` (30초마다)
@@ -146,7 +154,7 @@
 ```json
 {
   "kioskId": "KIOSK-01", "name": "1층 로비 키오스크", "location": "1층 로비",
-  "appVersion": "1.5.9", "webVersion": "bundled",
+  "appVersion": "1.6.0", "webVersion": "bundled",
   "screen": "home", "uptimeSec": 3600, "updateStatus": null,
   "devices": { "printer": "ok", "card": "off", "signature": "off", "parking": "off" },
   "settings": { "...KioskSettings, 비밀값은 빈 문자열": "" }

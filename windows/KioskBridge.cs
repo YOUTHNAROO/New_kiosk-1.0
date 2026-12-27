@@ -486,6 +486,8 @@ public sealed class KioskBridge(MainForm form, CoreWebView2 core, KioskSettings 
 
             /* ---- 광고·직원 호출 ---- */
 
+            case "roomGuide.get":
+                return await server.ReadGuideAsync();
             case "roomPhotos.get":
                 return server.RoomPhotos.Sources();
             case "ads.get":
