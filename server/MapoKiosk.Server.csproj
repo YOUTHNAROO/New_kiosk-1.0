@@ -9,7 +9,7 @@
     <ImplicitUsings>enable</ImplicitUsings>
     <AssemblyName>MapoKiosk.Server</AssemblyName>
     <RootNamespace>MapoKiosk.Server</RootNamespace>
-    <Version>0.1.0</Version>
+    <Version>1.5.1</Version>
     <Product>시립마포청소년센터 키오스크 관리 서버</Product>
     <SatelliteResourceLanguages>ko</SatelliteResourceLanguages>
     <DefaultItemExcludes>$(DefaultItemExcludes);dist\**;data\**</DefaultItemExcludes>
@@ -23,6 +23,7 @@
   </PropertyGroup>
 
   <ItemGroup>
+    <EmbeddedResource Include="OriginalPlan.json" LogicalName="OriginalPlan.json" />
     <FrameworkReference Include="Microsoft.AspNetCore.App" />
   </ItemGroup>
 
@@ -41,6 +42,7 @@
 
   <!-- 실행 파일 옆에 둘 파일: 설정, 관리 웹, 센터 로고, 처음 실행 때 넣을 기본 광고 -->
   <ItemGroup>
+    <None Include="..\config\floors.js;..\kit\facility.css" Link="wwwroot\%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" ExcludeFromSingleFile="true" />
     <None Update="appsettings.json" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" ExcludeFromSingleFile="true" />
     <None Update="wwwroot\**\*" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" ExcludeFromSingleFile="true" />
     <!-- 구글 스프레드시트용 Apps Script: 관리 웹이 /google-sheets/Code.gs 로 읽어서 보여 줌 -->
@@ -49,4 +51,7 @@
     <None Include="..\assets\ad-enroll.jpg;..\assets\ad-iaa.jpg;..\assets\ad-seobuk.jpg" Link="seed\%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" ExcludeFromSingleFile="true" />
   </ItemGroup>
 
+  <ItemGroup>
+    <Compile Include="..\shared\ReleasePackage.cs" Link="ReleasePackage.cs" />
+  </ItemGroup>
 </Project>

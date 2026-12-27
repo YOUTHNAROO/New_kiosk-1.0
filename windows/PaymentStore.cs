@@ -24,13 +24,13 @@ public sealed class PaymentStore
         }
     }
 
-    public JsonObject Add(string approvalNo, int amount, string item, string method, bool demo, JsonObject? member = null, JsonObject? program = null)
+    public JsonObject Add(string approvalNo, int amount, string item, string method, JsonObject? member = null, JsonObject? program = null)
     {
         var p = new JsonObject
         {
             ["id"] = "PAY-" + DateTime.Now.ToString("yyMMdd-HHmmss-fff"),
             ["approvalNo"] = approvalNo, ["amount"] = amount, ["item"] = item, ["method"] = method,
-            ["approvedAt"] = DateTimeOffset.Now.ToString("o"), ["status"] = "approved", ["demo"] = demo,
+            ["approvedAt"] = DateTimeOffset.Now.ToString("o"), ["status"] = "approved",
             ["memberId"] = (string?)member?["id"], ["memberName"] = (string?)member?["name"],
             ["programId"] = (string?)program?["id"], ["programName"] = (string?)program?["name"], ["term"] = (string?)program?["term"],
         };
@@ -38,10 +38,12 @@ public sealed class PaymentStore
         return p;
     }
 
+    // 이전 설치에서 남은 모의 거래는 조회·취소·전송 대상에서 제외한다.
+    static bool Live(JsonObject row) => (bool?)row["demo"] != true;
     public object Counts() { lock (gate) return new { total = items.Count, approved = items.Count(i => (string?)i["status"] == "approved") }; }
-    public JsonArray List() { lock (gate) return new JsonArray(items.Take(100).Select(i => (JsonNode)i.DeepClone()).ToArray()); }
+    public JsonArray List() { lock (gate) return new JsonArray(items.Where(Live).Take(100).Select(i => (JsonNode)i.DeepClone()).ToArray()); }
 
-    public JsonObject? Get(string id) { lock (gate) return (JsonObject?)items.FirstOrDefault(i => (string?)i["id"] == id)?.DeepClone(); }
+    public JsonObject? Get(string id) { lock (gate) return (JsonObject?)items.FirstOrDefault(i => Live(i) && (string?)i["id"] == id)?.DeepClone(); }
 
     /// <summary>재수강 접수번호(통합플랫폼은 거래번호)와 영수증 내용을 결제 기록에 붙임</summary>
     public void Attach(string approvalNo, string? receiptNo, JsonObject? receipt = null)
@@ -69,7 +71,7 @@ public sealed class PaymentStore
     public async Task SyncAsync(Func<HttpMethod, string, object?, Task<HttpResponseMessage>> send, string kioskId)
     {
         List<JsonObject> pending;
-        lock (gate) pending = items.Where(i => (bool?)i["synced"] != true).Select(i => (JsonObject)i.DeepClone()).ToList();
+        lock (gate) pending = items.Where(Live).Where(i => (bool?)i["synced"] != true).Select(i => (JsonObject)i.DeepClone()).ToList();
         foreach (var r in pending)
         {
             var body = (JsonObject)r.DeepClone();

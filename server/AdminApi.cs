@@ -18,6 +18,8 @@ public static class AdminApi
             return await next(c);
         });
 
+        ExitPlans.Register(g);
+
         // ---- 키오스크 ----
 
         g.MapGet("/kiosks", (Stores s) =>
@@ -33,16 +35,27 @@ public static class AdminApi
         {
             var body = await Http.ReadObject(ctx.Request);
             if (body is null) return Http.Error(400, "설정은 JSON 객체로 보내 주세요.");
+            var expectedVersion = J.Long(body["expectedExitVersion"]);
+            body.Remove("expectedExitVersion");
+            if (body["wayfinding"] is JsonObject map) map.Remove("shared");
+            else if (body["wayfinding"] is null) body.Remove("wayfinding");
             var problem = KioskLogic.ValidateAdminSettings(body);
             if (problem is not null) return Http.Error(400, problem);
             var now = Clock.Now();
+            var stale = false;
             var summary = s.Kiosks.Update(d =>
             {
                 var k = KioskLogic.Find(d, id);
                 if (k is null) return null;
+                if (body["wayfinding"] != null && (expectedVersion ?? 0) != ExitPlans.Version(d))
+                {
+                    stale = true;
+                    return null;
+                }
                 KioskLogic.ApplyAdminSettings(k, body);
                 return KioskLogic.Summary(k, now);
             });
+            if (stale) return Http.Error(409, "출구 정보가 변경되었습니다. 새로고침한 뒤 다시 확인하세요.");
             if (summary is null) return Http.Error(404, "키오스크를 찾을 수 없어요.");
             hub.Publish("kioskStatus", summary, adminOnly: true);
             return Results.Json(summary);
@@ -232,9 +245,24 @@ public static class AdminApi
 
         g.MapPost("/releases", CreateRelease);
 
+        g.MapPost("/releases/{id}/pause", (string id, Stores s, ILogger<Stores> log) =>
+        {
+            var release = s.Releases.Update(d =>
+            {
+                var r = d.Items.Find(x => x.Id == id && x.Deployed);
+                if (r == null) return null;
+                r.Paused = true;
+                return r.Copy();
+            });
+            if (release == null) return Http.Error(404, "진행 중인 배포가 없습니다.");
+            log.LogInformation("배포 중지 {Id}",id);
+            return Results.Json(release);
+        });
+
         g.MapPost("/releases/{id}/deploy", async (string id, HttpContext ctx, Stores s, ILogger<Stores> log) =>
         {
-            var body = await Http.ReadObject(ctx.Request) ?? new JsonObject();
+            var body = await Http.ReadObject(ctx.Request);
+            if (body == null || !body.ContainsKey("kioskIds")) return Http.Error(400, "배포 대상을 지정하세요.");
             List<string>? ids;
             switch (body["kioskIds"])
             {
@@ -248,8 +276,12 @@ public static class AdminApi
             {
                 var r = d.Items.Find(x => x.Id == id);
                 if (r is null) return null;
-                if (ids is null || (r.Deployed && r.Targets is null)) r.Targets = null; // 전체
-                else r.Targets = (r.Deployed && r.Targets is not null ? r.Targets.Union(ids, StringComparer.OrdinalIgnoreCase) : ids).ToList();
+                if (r.Deployed && r.Rollouts.Count == 0)
+                    r.Rollouts.Add(new Rollout(0,r.DeployedAt ?? r.CreatedAt,r.Targets));
+                var seq = d.Items.SelectMany(x => x.Rollouts).Select(x => x.Seq).DefaultIfEmpty().Max()+1;
+                r.Rollouts.Add(new Rollout(seq,now,ids));
+                r.Paused = false;
+                r.Targets = ids;
                 r.Deployed = true;
                 r.DeployedAt = now;
                 return r.Copy();
@@ -272,7 +304,7 @@ public static class AdminApi
                 version = Assembly.GetExecutingAssembly().GetName().Version?.ToString(3) ?? "",
                 port,
                 addresses = NetInfo.LanAddresses().Select(ip => $"http://{ip}:{port}").ToList(),
-                deviceKeyIsDefault = o.DeviceKey == KioskOptions.PlaceholderDeviceKey,
+                deviceKeyIsDefault = o.DeviceKey.Length < 24 || o.DeviceKey == KioskOptions.PlaceholderDeviceKey,
                 dataFolder = paths.Data,
                 maxUploadMB = o.MaxUploadMB,
                 serverTime = Clock.Now(),
@@ -336,7 +368,7 @@ public static class AdminApi
         if (kind is not ("web" or "app")) return Http.Error(400, "종류는 web(화면) 또는 app(앱)이어야 해요.");
         var version = J.Clean(form["version"].ToString(), 64);
         if (version is null) return Http.Error(400, "버전을 입력해 주세요.");
-        if (version.Any(char.IsControl)) return Http.Error(400, "버전에 쓸 수 없는 문자가 있어요.");
+        if (!ReleasePackage.ValidVersion(version) || (kind=="app" && !Version.TryParse(version, out _))) return Http.Error(400, "버전에 쓸 수 없는 문자가 있어요.");
         var notes = J.Clean(form["notes"].ToString(), 500) ?? "";
         if (s.Releases.Read(d => d.Items.Any(r => r.Kind == kind && r.Version == version)))
             return Http.Error(409, $"같은 종류에 '{version}' 버전이 이미 있어요. 다른 버전 이름을 써 주세요.");
@@ -360,7 +392,7 @@ public static class AdminApi
                 }
             }
             sha = Convert.ToHexStringLower(hash.GetHashAndReset());
-            var problem = ReleaseLogic.ValidateZip(tmp, kind);
+            var problem = ReleasePackage.Validate(tmp, kind);
             if (problem is not null)
             {
                 AtomicFile.TryDelete(tmp);
@@ -385,7 +417,10 @@ public static class AdminApi
             Sha256 = sha,
             CreatedAt = Clock.Now(),
         };
-        s.Releases.Mutate(d => d.Items.Add(release.Copy()));
+        if (!s.Releases.Update(d => {
+            if (d.Items.Any(r => r.Kind == kind && r.Version == version)) return false;
+            d.Items.Add(release.Copy()); return true;
+        })) { AtomicFile.TryDelete(final); return Http.Error(409, "이미 등록된 버전입니다."); }
         log.LogInformation("새 버전을 올렸어요: {Kind} {Version} ({Size} bytes)", kind, version, file.Length);
         return Results.Json(release);
     }

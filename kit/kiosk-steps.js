@@ -63,34 +63,18 @@
       h('div', { class: 'kk-summary__row' + (r[2] && r[2].total ? ' kk-summary__row--total' : '') }, h('dt', null, r[0]), h('dd', null, r[1])))));
   }
 
-  /* 시연용 QR 모양 (실제 QR 아님 — 운영 시 서버가 준 QR 이미지로 교체) */
   function qrBox(text, caption) {
-    const n = 29, u = 10;
-    const c = h('canvas', { width: n * u, height: n * u, role: 'img', 'aria-label': 'QR 코드' });
-    const g = c.getContext('2d');
-    g.fillStyle = '#FFFFFF'; g.fillRect(0, 0, n * u, n * u); g.fillStyle = '#111111';
-    let s = [...String(text)].reduce((a, ch) => (a * 31 + ch.charCodeAt(0)) >>> 0, 7);
-    const rnd = () => ((s = (Math.imul(s, 1103515245) + 12345) >>> 0) >>> 16) / 65536;
-    const inFinder = (x, y) => (x < 8 && y < 8) || (x > n - 9 && y < 8) || (x < 8 && y > n - 9);
-    for (let x = 0; x < n; x++) for (let y = 0; y < n; y++) if (!inFinder(x, y) && rnd() > 0.52) g.fillRect(x * u, y * u, u, u);
-    const finder = (fx, fy) => { for (let i = 0; i < 7; i++) for (let j = 0; j < 7; j++) {
-      const edge = i === 0 || j === 0 || i === 6 || j === 6, core = i >= 2 && i <= 4 && j >= 2 && j <= 4;
-      if (edge || core) g.fillRect((fx + i) * u, (fy + j) * u, u, u); } };
-    finder(0, 0); finder(n - 7, 0); finder(0, n - 7);
-    return h('figure', { class: 'kk-qr' }, c, h('figcaption', null, caption || '시연용 QR · 운영 시 실제 발급 링크로 바뀝니다'));
+    const canvas = h('canvas', { role: 'img', 'aria-label': '모바일카드 발급 QR 코드' });
+    KioskQR.qrDrawCanvas(KioskQR.qrEncode(text), canvas, { scale: 6 });
+    return h('figure', { class: 'kk-qr' }, canvas, h('figcaption', null, caption || '휴대폰 카메라로 스캔해 주세요'));
   }
 
-  /* 시연 버튼: 실제 리더기 대신 카드를 댄 것처럼 */
-  const demoButtons = (cards, onTag) => (onTag && cards.length ? h('div', { class: 'kk-demo' }, h('span', { class: 'kk-demo__tag' }, '시연'), cards.map((c) =>
-    h('button', { class: 'kk-btn kk-btn--ghost', onclick: () => onTag(c.id) }, c.label))) : null);
-
-  function tagZone(step, onTag, cards) {
+  function tagZone(step) {
     return h('div', { class: 'kk-tagzone' },
       h('span', { class: 'kk-tagzone__art', 'aria-hidden': 'true', html: KK.icons.tagArt }),
       h('div', { class: 'kk-tagzone__text' }, val(step.tagText) || '회원카드를 아래 리더기에 대 주세요'),
       h('div', { class: 'kk-tagzone__hint' }, val(step.tagHint) || '모바일 회원카드는 QR 화면을 리더기에 비춰 주세요'),
-      h('span', { class: 'kk-tagzone__arrow' }, icon('arrowDown')),
-      demoButtons(cards || [{ id: 'DEMO-CARD', label: '카드 태그하기' }], onTag));
+      h('span', { class: 'kk-tagzone__arrow' }, icon('arrowDown')));
   }
 
   /* 카드 리더 연결
@@ -117,19 +101,16 @@
      menu: 통합플랫폼 메뉴 구분 (MEMBER_REG 재등록 · MEMBER_REFUND 환불 · MEMBER_FREESPACE 자유공간) — 어댑터에 그대로 넘김
      한 휴대폰 번호에 회원이 여러 명이면(어댑터가 { candidates } 를 줌) 이름을 골라서 확인
      allowUnknown: 등록 안 된 휴대폰 번호도 '처음 온 방문자'로 통과
-     demoCards: [{ id, label }] 시연 버튼
      staff: true 면 직원 QR(KioskKit.staff)을 받아 ctx.member = { staff: true, name } 으로 넘김 (주차·콤마 메뉴)
      notice: 화면 위 안내 (예: '콤마 이용 제한 중')
      결과: ctx.member (+ via: 'card' | 'phone'), ctx.data.idMethod */
   registerStep('identify', {
     render(step, ctx, api) {
-      // 회원증 연동 설정(KioskKit.settings.memberCard): off → 휴대폰 번호만, reader → 시연 버튼 없이 실제 리더만
       const mc = (KK.settings && KK.settings.memberCard) || {};
-      let methods = (val(step.methods, ctx) || ['card', 'phone']).filter((m) => !(m === 'card' && mc.mode === 'off'));
+      let methods = (val(step.methods, ctx) || ['card', 'phone']).filter((m) => !(m === 'card' && mc.mode !== 'reader'));
       if (!methods.length) methods = ['phone'];
       const field = step.field || 'member';
       const combined = step.layout === 'combined' && methods.includes('card') && methods.includes('phone');
-      const cards = mc.mode && mc.mode !== 'demo' ? [] : val(step.demoCards, ctx) || [{ id: 'DEMO-CARD', label: '회원카드 태그' }, { id: 'DEMO-EXPIRED', label: '만료된 회원증' }];
       let method = methods[0], phone = '', memberNo = '', viaCard = false;
       const menu = val(step.menu, ctx) || null;
 
@@ -151,6 +132,7 @@
           if (i < 0) return null;
           m = await api.busy(Promise.resolve(api.adapter.findMember({ menu, memberNo: list[i].id, phone: query.phone })), '회원 정보를 확인하는 중');
         }
+        if (m && !query.cardId) { delete m.staff; if (m.cardType === 'staff') m.cardType = null; }
         if (m && m.cardType === 'staff') {
           if (!step.staff) throw new Error('직원 QR은 주차·콤마 메뉴와 관리자 화면에서 써요.');
           m.staff = true;
@@ -169,10 +151,11 @@
       };
       const byCard = async (cardId) => {
         if (viaCard) return;
-        try { viaCard = true; if (await lookup({ cardId })) api.next(); else viaCard = false; }
-        catch (e) { viaCard = false; api.toast(e.message); }
+        try { viaCard = true; if (await lookup({ cardId })) await api.next(); }
+        catch (e) { api.toast(e.message); }
+        finally { viaCard = false; }
       };
-      api.onLeave(listenCardReader(byCard));
+      if (methods.includes('card')) api.onLeave(listenCardReader(byCard));
       api.beforeNext(async () => {
         if (viaCard) return;
         if (method === 'memberNo') { if (!(await lookup({ memberNo }))) return false; return; }
@@ -195,8 +178,7 @@
             h('span', { class: 'kk-idboth__art', 'aria-hidden': 'true', html: KK.icons.tagArt }),
             h('div', { class: 'kk-idboth__text' },
               h('strong', null, val(step.tagText, ctx) || '회원증을 아래 리더기에 대 주세요'),
-              h('span', null, val(step.tagHint, ctx) || '대기만 하면 바로 확인돼요'),
-              demoButtons(cards, byCard))),
+              h('span', null, val(step.tagHint, ctx) || '대기만 하면 바로 확인돼요'))),
           h('div', { class: 'kk-idboth__or' }, '또는 휴대폰 번호'),
           pad())];
       }
@@ -216,7 +198,7 @@
           api.setNextEnabled(phone.length === 8);
           api.setNextLabel(val(step.nextLabel, ctx) || '확인');
         } else {
-          KK.fill(pane, [tagZone(step, byCard, cards)]);
+          KK.fill(pane, [tagZone(step)]);
           api.setNextEnabled(false);
         }
         api.fit();
@@ -227,7 +209,7 @@
   });
 
   /* ---- verify: 휴대폰 인증번호로 본인 확인 ---------------------------------
-     adapter.sendAuthCode({ phone }) → { requestId, expiresIn(초), demoCode?(시연용) }
+     adapter.sendAuthCode({ phone }) → { requestId, expiresIn(초) }
      adapter.verifyAuthCode({ requestId, code }) → { ok, message }
      phone: 기본은 회원 확인 단계에서 누른 번호(ctx.member.phoneInput) */
   registerStep('verify', {
@@ -238,7 +220,6 @@
       let req = null, left = 0, code = '', tries = 0;
       const info = h('span', { class: 'kk-verify__info' }, '인증번호를 보내는 중이에요…');
       const timerEl = h('strong', { class: 'kk-verify__timer', 'aria-live': 'off' });
-      const demo = h('div', { class: 'kk-verify__demo' });
       const paint = () => {
         if (!req) return;
         timerEl.textContent = left > 0 ? `${Math.floor(left / 60)}:${String(left % 60).padStart(2, '0')}` : '시간 초과';
@@ -246,14 +227,13 @@
       };
       const send = async () => {
         try {
-          req = await api.busy(Promise.resolve(api.adapter.sendAuthCode({ phone })), '인증번호를 보내는 중');
+          req = await api.busy(Promise.resolve(api.adapter.sendAuthCode({ phone, memberId: ctx.member.id })), '인증번호를 보내는 중');
           left = req.expiresIn || 180; tries = 0;
           info.textContent = `${masked}(으)로 보냈어요.`; // 짧게: 좁은 화면에서 남은 시간과 한 줄에
-          KK.fill(demo, req.demoCode ? [`시연 인증번호: ${req.demoCode}`] : []);
           api.setNextEnabled(code.length === len);
           paint();
         } catch (e) { info.textContent = '인증번호를 보내지 못했어요.'; api.toast(e.message || '인증번호를 보내지 못했어요.'); }
-        api.fit(); // 안내·시연 인증번호 줄이 늘어난 만큼 다시 한 화면에 맞춤
+        api.fit();
       };
       const t = setInterval(() => { if (req && left > 0) { left -= 1; paint(); if (!left) api.setNextEnabled(false); } }, 1000);
       api.onLeave(() => clearInterval(t));
@@ -266,7 +246,7 @@
           if (tries >= 5) { left = 0; paint(); api.setNextEnabled(false); throw new Error('5번 틀려서 인증을 멈췄어요. 인증번호를 다시 받아 주세요.'); }
           throw new Error(`${(r && r.message) || '인증번호가 맞지 않아요.'} (${tries}/5)`);
         }
-        api.set(step.field || 'verified', true);
+        api.set(step.field || 'verified', r.verificationToken);
       });
       api.setNextEnabled(false);
       api.setNextLabel(val(step.nextLabel, ctx) || '인증하기');
@@ -274,7 +254,6 @@
       return h('div', { class: 'kk-verify' },
         h('div', { class: 'kk-verify__head' }, h('div', { class: 'kk-verify__text' }, info, timerEl),
           h('button', { class: 'kk-btn kk-btn--ghost', onclick: () => send() }, icon('refresh'), '다시 받기')),
-        demo,
         numberPad({ length: len, onChange: (v) => { code = v; api.setNextEnabled(v.length === len && left > 0); } }));
     },
   });
@@ -430,6 +409,7 @@
         }
       };
       const tap = (i) => {
+        if (!slots[i]?.free) return;
         if (!sel) sel = { a: i, b: i };
         else if (i === sel.b + 1 || i === sel.a - 1) {
           if (sel.b - sel.a + 1 >= max) { api.toast(val(step.maxMessage, ctx) || `한 번에 최대 ${dur(max)}까지 예약할 수 있어요.`); return; }
@@ -457,10 +437,11 @@
           KK.fill(pick, []);
           return;
         }
-        KK.fill(grid, slots.map((s, i) => h('button', { class: 'kk-slot', 'aria-pressed': 'false', 'aria-disabled': s.free ? null : 'true', onclick: () => tap(i) },
+        KK.fill(grid, slots.map((s, i) => h('button', { class: 'kk-slot', disabled: !s.free, 'aria-pressed': 'false', 'aria-disabled': s.free ? null : 'true', onclick: () => tap(i) },
           fmt(s.start), s.note ? h('small', null, s.note) : null)));
         const prev = api.get(f);
-        if (prev) { const a = slots.findIndex((s) => fmt(s.start) === prev.start); if (a >= 0) sel = { a, b: a + prev.count - 1 }; }
+        if (prev) { const a = slots.findIndex((s) => fmt(s.start) === prev.start); if (a >= 0 && prev.count > 0 && prev.count <= max && a + prev.count <= slots.length &&
+          slots.slice(a,a+prev.count).every(s=>s.free)) sel = { a, b: a + prev.count - 1 }; }
         paint();
       }, (e) => KK.fill(grid, [h('div', { class: 'kk-empty', style: 'grid-column: 1 / -1' }, (e && e.message) || '시간표를 불러오지 못했어요.')]));
       return [notice(val(step.notice, ctx)), head, grid, pick];

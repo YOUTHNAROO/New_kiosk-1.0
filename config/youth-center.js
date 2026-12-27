@@ -4,25 +4,25 @@
    ========================================================================== */
 (function (global) {
   'use strict';
-  const { won, hhmm, addMin, minTime, CLOSE } = global.KioskFmt;
-  const { ENROLL, enrollCheck } = global.KioskEnroll;
-  /* 운영 시 true: 재접수 기간(매월 20–25일)·접수 시간 밖이면 회원 확인 다음 단계로 못 넘어감.
-     시연에서는 false — 기간 밖이면 안내만 보여 주고 계속 진행 */
-  const ENFORCE_WINDOW = false;
+  const pad2 = (n) => String(n).padStart(2, '0');
+  const hhmm = (d) => `${pad2(d.getHours())}:${pad2(d.getMinutes())}`;
+  const won = (n) => (n === 0 ? '무료' : n.toLocaleString('ko-KR') + '원');
 
-  const RINGS = '<svg viewBox="0 0 200 200"><g fill="none" stroke="currentColor" stroke-width="12"><circle cx="100" cy="100" r="88"/><circle cx="100" cy="100" r="58"/><circle cx="100" cy="100" r="28"/></g></svg>';
-  const PEOPLE = '<svg viewBox="0 0 200 200" fill="currentColor"><circle cx="58" cy="68" r="24"/><circle cx="142" cy="68" r="24"/><circle cx="100" cy="92" r="28"/><path d="M12 176a46 46 0 0 1 92 0zM96 176a46 46 0 0 1 92 0zM46 200a54 54 0 0 1 108 0z"/></svg>';
+  // 날짜·휴관·시간은 Windows 앱이 플랫폼 시각과 재접수 일정으로 계산한다.
+  const ENROLL = { hours: '월–금 07:00–20:00 · 토 09:00–18:00' };
+  function enrollCheck() {
+    const info = global.KioskKit.platformInfo;
+    const t = info?.retake;
+    if (!t || !(performance.now() < info.expiresAt) || !t.visible) {
+      return { visible: false, open: false, message: '재접수 일정을 확인할 수 없거나 기간이 지났어요. 안내데스크에 문의해 주세요.' };
+    }
+    const open = t.open === true && !info.holiday;
+    return { ...t, open, message: info.holiday ? '오늘은 휴관일이에요.' : open ? '' : '접수 시간은 ' + ENROLL.hours + '예요.' };
+  }
 
   const PAYMENTS = [
     { id: 'card', icon: 'card', title: '신용·체크카드', desc: '화면 아래 단말기에 카드를 꽂아 주세요' },
     { id: 'local', icon: 'won', title: '지역화폐 카드', desc: '지역화폐 카드도 단말기에 꽂으면 돼요' },
-    { id: 'desk', icon: 'users', title: '안내데스크에서 결제', desc: '3일 안에 결제하지 않으면 자리가 취소돼요' },
-  ];
-  const REASONS = [
-    { id: 'schedule', icon: 'calendar', title: '시간이 맞지 않아요' },
-    { id: 'personal', icon: 'users', title: '개인·가정 사정이 생겼어요' },
-    { id: 'health', icon: 'info', title: '건강 문제로 다니기 어려워요' },
-    { id: 'etc', icon: 'memo', title: '기타 (안내데스크에서 상담)' },
   ];
   const CHANNELS = [
     { id: 'kakao', icon: 'chat', title: '카카오 알림톡으로 받기', desc: '알림톡의 링크를 누르면 바로 저장돼요' },
@@ -40,11 +40,7 @@
   /* 주차관제 시스템이 입차 사진을 주면 함께 보여 줌 (관리자 화면 '주차 등록 > 입차 사진 보여 주기') */
   const showPhoto = () => (S().parking || {}).showImage !== false;
 
-  /* 결제 방법: 카드 결제기를 '사용 안 함'이면 카드·지역화폐를 숨기고,
-     관리자 화면에서 '안내데스크 결제 허용'을 끄면 안내데스크 결제를 숨김 */
-  // 통합플랫폼 연동인데 '플랫폼에 저장'을 꺼 두면 결제를 플랫폼에 남길 수 없어 카드 결제를 숨김
-  const payments = () => { const card = S().card || {}; const noSave = platformOn() && !platformWrite();
-    return PAYMENTS.filter((p) => (p.id === 'desk' ? card.allowDeskPayment !== false || noSave : card.mode !== 'off' && !noSave)); };
+  const payments = () => platformOn() && platformWrite() && S().card.mode === 'agent' ? PAYMENTS : [];
   const paidByCard = (c) => !!(c.data.payment && c.data.payment.id !== 'desk' && c.data.quote && c.data.quote.total > 0);
   /* 서울시 청소년시설 통합플랫폼(기존 짐어스 키오스크와 같은 DB) 연동 */
   const platformOn = () => (S().member || {}).mode === 'platform';
@@ -58,7 +54,7 @@
     '개강 전은 전액, 개강 후(개강 당일 포함)는 일자 기준 남은 기간만 돌려드려요. 생활체육은 수강료의 10%를 빼고, 평생학습은 기간의 1/2이 지나면 환불할 수 없어요.',
   ];
   const maskAccount = (v) => (v && v.length > 4 ? '•'.repeat(Math.min(v.length - 4, 8)) + v.slice(-4) : v || '');
-  /** 환불 사유·은행 목록 (통합플랫폼 코드 또는 시연) — 한 번 받으면 다시 쓰기 */
+  /** 환불 사유·은행 목록 (통합플랫폼 코드) — 한 번 받으면 다시 쓰기 */
   const refundCodes = (c) => (c.data._codes = c.data._codes || Promise.resolve(c.adapter.refundCodes()));
 
   /* 콤마 · 활동실 ------------------------------------------------------- */
@@ -78,8 +74,8 @@
   const asking = (c) => commaUse(c) && !wroteToday(c);          // 오늘 설문을 하는 경우 (하루 1인 1작성)
   const existing = (c) => commaUse(c) && viaPhone(c) && !guest(c) && !platformMember(c); // 휴대폰으로 온 기존 회원 → 간편비밀번호 · 내 정보
   const signup = (c) => commaUse(c) && guest(c);                   // 처음 온 번호 → 회원가입
-  // 콤마 회원가입·간편비밀번호·모바일패스: 회원관리 API(또는 시연)일 때만. 통합플랫폼에는 가입·간편비밀번호가 없어 방명록만
-  const memberOn = () => !['off', 'platform'].includes((S().member || {}).mode || 'demo');
+  // 콤마 회원가입·간편비밀번호·모바일패스: 회원관리 API일 때만. 통합플랫폼에는 가입·간편비밀번호가 없어 방명록만
+  const memberOn = () => S().member.mode === 'api';
   const hasEtc = (v) => (Array.isArray(v) ? v : v ? [v] : []).some((o) => o.id === '기타');
   const opts = (list) => list.map((t) => ({ id: t, title: t }));
   const GENDERS = opts(['남자', '여자']);
@@ -193,11 +189,10 @@
     return [
       {
         type: 'identify', layout: 'combined', allowUnknown: true, confirmPhone: true, staff: true, label: '확인',
-        title: '어떻게 확인할까요?',
+        title: () => S().memberCard.mode === 'reader' ? '어떻게 확인할까요?' : '휴대폰 번호를 눌러 주세요',
         tagText: '회원증을 아래 리더기에 대 주세요',
         tagHint: '활동단 회원증 · 콤마 모바일패스 모두 돼요',
         notice: () => commaBlockNotice(),
-        demoCards: [{ id: 'DEMO-GROUP', label: '활동단 회원증' }, { id: 'DEMO-COMMA', label: '모바일패스' }, { id: 'DEMO-EXPIRED', label: '만료된 회원증' }, { id: 'DEMO-STAFF', label: '직원 QR' }],
         // 활동단 회원증이 아니면 '콤마 이용'만 → 고르는 화면 없이 바로 (직원 QR은 이용 막기·풀기)
         menu: 'MEMBER_FREESPACE',
         onNext: (c) => { c.data.use = isGroupCard(c) || isStaff(c) || platformMember(c) ? null : USE_COMMA; c.data.group = null; c.data.staffAct = null; },
@@ -213,7 +208,7 @@
         type: 'choice', field: 'use', label: '이용', skipIf: (c) => !isGroupCard(c) && !platformMember(c),
         title: (c) => `${c.member.masked || c.member.name}님, 무엇을 할까요?`,
         desc: (c) => (isGroupCard(c) ? `${groupOf(c).name} 회원증으로 확인했어요.` : '이용할 공간을 골라 주세요.'),
-        options: (c) => (isGroupCard(c) ? [USE_ROOM, USE_COMMA] : [USE_COMMA, USE_RENTAL, USE_GROUPACT]),
+        options: (c) => (isGroupCard(c) ? [USE_ROOM, USE_COMMA] : platformWrite() ? [USE_COMMA, USE_RENTAL, USE_GROUPACT] : [USE_COMMA]),
         view: (o, c) => { if (o.id === 'comma' && memberOverAge(c)) return { icon: o.icon, title: o.title, desc: `콤마는 만 ${maxAge()}세까지 이용할 수 있어요`, badge: { text: `만 ${maxAge()}세 초과`, tone: 'warn' }, disabled: true };
           const b = o.id === 'comma' && commaBlock(); return b ? { icon: o.icon, title: o.title, desc: `지금은 이용할 수 없어요 · ${ACC().untilLabel(b)}`, badge: { text: b.reason, tone: 'warn' }, disabled: true } : { icon: o.icon, title: o.title, desc: o.desc }; },
       },
@@ -420,13 +415,12 @@
       {
         type: 'review', label: '입장', skipIf: (c) => !commaUse(c),
         title: '콤마에 입장할까요?',
-        desc: (c) => (wroteToday(c) ? '오늘 방명록은 이미 썼어요. 입장 기록만 남겨요.' : '방명록을 남기고 입장해요.'),
+        desc: (c) => (wroteToday(c) ? '오늘 작성한 방명록을 확인했어요.' : '방명록을 남기고 입장해요.'),
         rows: (c) => [['이름', memberName(c)], ['확인 방법', viaLabel(c)], ['날짜', `오늘 ${todayLabel()}`], ['운영 시간', '화–일 10:00–21:00']],
-        nextLabel: '입장하기', busyLabel: (c) => (wroteToday(c) ? '입장 기록을 남기는 중' : '방명록을 남기는 중'),
+        nextLabel: '입장하기', busyLabel: (c) => (wroteToday(c) ? '입장 정보를 확인하는 중' : '방명록을 남기는 중'),
         onNext: async (c, a) => {
-          if (wroteToday(c)) c.data.visit = await a.commaVisit({ member: c.member });
-          else c.data.entry = await a.commaGuestbook(guestbookEntry(c));
-          if (platformMember(c)) c.data.spaceEntry = await Promise.resolve(a.commaEnter({ member: c.member, space: '01' })).catch((e) => { console.warn('[콤마] 통합플랫폼 입장 기록 실패', e); return null; });
+          if (!wroteToday(c) && !c.data.entry) c.data.entry = await a.commaGuestbook(guestbookEntry(c));
+          if (platformMember(c) && platformWrite()) c.data.spaceEntry = await Promise.resolve(a.commaEnter({ member: c.member, space: '01' })).catch((e) => { console.warn('[콤마] 통합플랫폼 입장 기록 실패', e); return null; });
         },
       },
 
@@ -453,11 +447,11 @@
       },
       {
         type: 'result', skipIf: (c) => !commaUse(c),
-        title: (c) => (c.data.visit ? '다시 왔네요, 반가워요!' : signup(c) && memberOn() ? '가입하고 콤마에 들어왔어요' : '콤마에 들어왔어요'),
-        message: (c) => (c.data.visit ? '오늘 방명록은 이미 썼어요. 편하게 쉬다 가요.'
-          : c.data.passSent ? `모바일패스를 ${c.data.passSent.sentTo || fmtPhone(c.member.phone)}(으)로 보냈어요. 다음부터는 휴대폰 화면을 리더기에 대 주세요.`
+        title: (c) => (platformMember(c) && platformWrite() && !c.data.spaceEntry ? '입장 기록 확인이 필요해요' : wroteToday(c) ? '오늘 작성한 방명록을 확인했어요' : signup(c) && memberOn() ? '가입하고 콤마에 들어왔어요' : '콤마에 들어왔어요'),
+        message: (c) => (platformMember(c) && platformWrite() && !c.data.spaceEntry ? '플랫폼 입장 기록을 확인하지 못했어요. 직원에게 문의해 주세요.' : wroteToday(c) ? '같은 날에는 방명록을 다시 작성할 필요가 없어요.'
+          : c.data.passSent ? `모바일패스를 ${c.data.passSent.sentTo}(으)로 보냈어요. 다음부터는 휴대폰 화면을 리더기에 대 주세요.`
             : signup(c) && memberOn() ? '다음부터는 휴대폰 번호와 간편비밀번호로 들어와요. 편하게 쉬다 가요.' : '방명록을 남겼어요. 편하게 쉬다 가요.'),
-        rows: (c) => [['입장 시각', (c.data.visit || c.data.entry).at], ['운영 시간', '화–일 10:00–21:00']],
+        rows: (c) => [...(c.data.entry ? [['방명록 작성 시각', c.data.entry.at]] : []), ['운영 시간', '화–일 10:00–21:00']],
       },
     ];
   }
@@ -473,7 +467,7 @@
     theme: { primary: '#2F55E4' },
     home: {
       title: '무엇을 도와드릴까요?',
-      subtitle: '프로그램 신청, 시설 이용, 주차까지 여기에서 할 수 있어요.',
+      subtitle: '원하는 메뉴를 눌러 주세요.',
     },
     idleSeconds: 90,
     resultSeconds: 15,
@@ -487,30 +481,23 @@
       { type: 'image', src: 'assets/ad-iaa.jpg', alt: '국제청소년성취포상제는 포기하지 않는 청소년의 도전을 응원합니다 (한국청소년활동진흥원)', duration: 8 },
       { type: 'image', src: 'assets/ad-seobuk.jpg', alt: '서북권 청소년종합지원센터 — 서울 서북권 청소년 통합성장·회복 지원 플랫폼', duration: 8 },
     ],
-    /* 배너가 없을 때 쓰는 텍스트 포스터 예시 (디자인 킷에서 사용) */
-    samplePosters: [
-      { type: 'poster', eyebrow: '2027 겨울방학 프로그램', title: '듣던 수업,\n먼저 이어 들어요', sub: '재접수 기간 매월 20일 – 25일', cta: '재수강 신청하기 →', bg: '#2F55E4', art: RINGS, action: 'retake' },
-      { type: 'poster', eyebrow: '청소년자유공간', title: '잠깐 쉬어가도 괜찮아,\n콤마', sub: '만 9–24세 누구나 무료 · 화–일 10:00–21:00', cta: '콤마 입실하기 →', bg: '#FFB627', fg: '#161A2C', glyph: ',', artColor: 'rgb(22 26 44 / .12)', action: 'comma' },
-      { type: 'poster', eyebrow: '청소년운영위원회', title: '2027 운영위원을\n모집해요', sub: '만 13–18세 · 1층 안내데스크 접수', bg: '#12B3A0', art: PEOPLE },
-    ],
-
     services: [
       /* 1. 재수강 (기존 키오스크 '재등록(강좌)'과 같은 순서) ----------------------
          회원 확인(회원카드·휴대폰·회원번호) → 강좌 고르기(여러 개) → 개월 수 → 결제 방법 → 할부(5만 원 이상 카드)
-         재접수 기간: 통합플랫폼 연동이면 플랫폼이 정한 기간(repayment_term), 아니면 매월 20–25일 */
+         재접수 기간은 통합플랫폼의 repayment_term에서 확인 */
       {
         id: 'retake', label: '재수강 신청', sub: 'Re-enroll', icon: 'retake', color: 'var(--kk-hue-2)', title: '프로그램 재수강',
-        badge: () => (enrollCheck().inWindow ? '재접수 중' : `매월 ${enrollCheck().startDay}–${enrollCheck().endDay}일`),
+        checkOpen: enrollCheck,
+        badge: () => enrollCheck().open ? '재접수 중' : '접수 시간 안내',
         steps: [
           {
             type: 'identify', methods: ['card', 'phone', 'memberNo'], menu: 'MEMBER_REG', label: '회원 확인', title: '회원 확인을 해 주세요', desc: '이번 달에 듣고 있는 프로그램을 불러올게요.',
-            onNext: (c) => { const s = enrollCheck(); c.data.window = s; if (!s.open && ENFORCE_WINDOW) throw new Error(s.message); },
+            onNext: (c) => { const s = enrollCheck(); c.data.window = s; if (!s.open) throw new Error(s.message); },
           },
           {
             type: 'choice', id: 'program', field: 'programs', multiple: true, preselectSingle: true, label: '강좌',
             title: (c) => `${c.member.name}님, 이어서 들을 강좌를 골라 주세요`,
             desc: '여러 강좌를 함께 골라도 돼요. 지금 듣는 반에 자리를 먼저 맡아 둘 수 있어요.',
-            notice: (c) => (c.data.window && !c.data.window.open ? { tone: 'warn', text: `${c.data.window.message}${ENFORCE_WINDOW ? '' : ' 시연 화면이라 계속 진행할 수 있어요.'}` } : null),
             options: (c) => c.adapter.listRetakeable(c.member.id),
             empty: '이어서 들을 수 있는 강좌가 없어요. 1층 안내데스크에 문의해 주세요.',
             view: (p) => ({ eyebrow: p.prev ? `${p.prev} → ${p.next}` : [p.event, p.period].filter(Boolean).join(' · '), title: p.name,
@@ -520,7 +507,7 @@
             type: 'choice', field: 'months', label: '개월 수', layout: 'chips', columns: 4,
             title: '몇 개월 등록할까요?', desc: (c) => ((c.data.programs || []).length > 1 ? '고른 강좌 모두 같은 개월 수로 등록해요.' : '개월 수에 따라 수강료가 다시 계산돼요.'),
             options: MONTHS, busyLabel: '수강료를 계산하는 중',
-            onNext: async (c, a) => { c.data.quote = await a.quoteRetake({ member: c.member, programs: c.data.programs, months: c.data.months.id }); },
+            onNext: async (c, a) => { c.data.quote = await a.quoteRetake({ member: c.member, programs: c.data.programs, months: c.data.months.id }); if (c.data.quote.total === 0) throw new Error('전액 감면 강좌는 1층 안내데스크에서 신청해 주세요.'); },
           },
           {
             type: 'choice', id: 'payment', field: 'payment', label: '결제 방법', title: '결제 방법을 골라 주세요',
@@ -545,19 +532,20 @@
                 c.data.payment ? ['결제 방법', c.data.payment.title + (c.data.installment && c.data.installment.id > 1 ? ` · ${c.data.installment.title}` : '')] : null,
                 ['수강료', won(q.total), { total: true }]];
             },
-            notice: { title: '접수 안내', items: [`재접수 매월 ${enrollCheck().startDay}일–${enrollCheck().endDay}일 · 신규접수 매월 26일–익월 7일`, `접수 가능 시간 ${ENROLL.hours}`, '공휴일 일정에 따라 신청일이 바뀔 수 있어요.', '할인(감면)은 등록된 회원 정보로 적용돼요. 새로 받을 할인은 1층 안내데스크에서 확인해 주세요.'] },
+            notice: () => ({ title: '접수 안내', items: [enrollCheck().visible ? '통합플랫폼 재접수 매월 ' + enrollCheck().startDay + '일–' + enrollCheck().endDay + '일' : '접수 일정을 다시 확인해 주세요.', `접수 가능 시간 ${ENROLL.hours}`, '공휴일 일정에 따라 신청일이 바뀔 수 있어요.', '할인(감면)은 등록된 회원 정보로 적용돼요. 새로 받을 할인은 1층 안내데스크에서 확인해 주세요.'] }),
             nextLabel: (c) => (paidByCard(c) ? '결제하고 신청' : '신청하기'),
             busyLabel: (c) => (paidByCard(c) ? '단말기에 카드를 꽂아 주세요' : '신청하는 중'),
             onNext: async (c, a) => {
+              const status = enrollCheck(); if (!status.open) throw new Error(status.message);
               c.data.receipt = await a.reEnroll({ member: c.member, programs: c.data.programs, months: c.data.months.id, quote: c.data.quote,
                 payment: c.data.payment, installment: c.data.installment ? c.data.installment.id : 0 });
             },
           },
           {
-            type: 'result', title: '재수강 신청을 마쳤어요',
-            message: (c) => (c.data.quote.total === 0 || paidByCard(c) ? '등록을 마쳤어요. 영수증을 챙겨 주세요.' : '1층 안내데스크에서 결제하면 등록이 끝나요.'),
+            type: 'result', tone: 'info', title: (c) => c.data.receipt.saved ? '재수강 신청을 마쳤어요' : '안내데스크에서 확인해 주세요',
+            message: (c) => (!c.data.receipt.saved ? '등록 결과를 확인하지 못했어요. 다시 결제하지 마시고 직원에게 접수번호를 알려 주세요.' : c.data.receipt.printed ? '영수증을 챙겨 주세요.' : '영수증이 필요하시면 안내데스크에 문의해 주세요.'),
             rows: (c) => [['접수번호', c.data.receipt.receiptNo], ['강좌', c.data.quote.items.length > 1 ? `${c.data.quote.items[0].name} 외 ${c.data.quote.items.length - 1}건` : c.data.quote.items[0].name],
-              ['결제', c.data.quote.total === 0 ? '무료' : !paidByCard(c) ? '안내데스크 결제 대기' : `${won(c.data.quote.total)} 결제 완료`]],
+              ['결제', c.data.quote.total === 0 ? '무료' : `${won(c.data.quote.total)} 결제 완료`]],
           },
         ],
       },
@@ -620,7 +608,7 @@
               ['받는 곳', c.data.channel.id === 'qr' ? '이 화면의 QR 코드' : c.member.phoneMasked]],
             notice: { title: '발급 전에 확인해 주세요', items: ['만 14세 미만은 보호자 동의 후 발급돼요. 보호자 휴대폰으로 동의 요청이 함께 가요.', '모바일 카드는 휴대폰 1대에만 저장돼요. 새로 발급하면 예전 카드는 쓸 수 없어요.'] },
             nextLabel: '발급하기', busyLabel: '모바일 카드를 만드는 중',
-            onNext: async (c, a) => { c.data.issued = await a.issueMobileCard({ member: c.member, channel: c.data.channel }); },
+            onNext: async (c, a) => { c.data.issued = await a.issueMobileCard({ member: c.member, channel: c.data.channel, verificationToken: c.data.verified }); },
           },
           {
             type: 'result',
@@ -639,9 +627,8 @@
         id: 'parking', label: '주차 등록', sub: 'Parking', icon: 'parking', color: 'var(--kk-hue-3)', title: '주차 등록',
         steps: [
           {
-            type: 'identify', staff: true, label: '회원 확인', title: '회원증을 대 주세요',
+            type: 'identify', staff: true, label: '회원 확인', title: '회원 정보를 확인해 주세요',
             desc: '회원 정보에 등록된 차량이면 바로 주차가 등록돼요.',
-            demoCards: [{ id: 'DEMO-CARD', label: '회원증 · 입차 기록 있음' }, { id: 'DEMO-COMMA', label: '회원증 · 입차 기록 없음' }, { id: 'DEMO-EXPIRED', label: '만료된 회원증' }, { id: 'DEMO-STAFF', label: '직원 QR' }],
             busyLabel: '입차 기록을 확인하는 중',
             onNext: async (c, a) => {
               Object.assign(c.data, { auto: false, miss: null, vehicle: null, parking: null, plate4: '', minutes: memberMinutes() });
@@ -697,7 +684,7 @@
       {
         id: 'facility', label: '시설 안내', sub: 'Facility guide', icon: 'facility', color: 'var(--kk-hue-4)', title: '시설 안내',
         steps: [
-          { type: 'floorGuide', title: '어디로 가시나요?', desc: '층을 고르고 공간을 누르면 이용 시간과 가는 길을 알려 드려요.', floors: global.YOUTH_FLOORS, here: { floor: '1F', x: 4, y: 6 } },
+          { type: 'floorGuide' },
         ],
       },
 
@@ -717,7 +704,6 @@
       },
     ],
 
-    adapter: global.MockAdapter,
   };
 
   /* 처음 화면 메뉴 순서 (6개) */

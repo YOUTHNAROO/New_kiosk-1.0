@@ -26,18 +26,7 @@ if ($savedSettings) {
     $settingsPath = Join-Path $dist 'appsettings.json'
     [IO.File]::WriteAllBytes($settingsPath, $savedSettings)
     Write-Host '기존 dist\appsettings.json을 그대로 두었어요.'
-    # 새 버전에서 생긴 설정(Kiosk:EngineerPassword)이 없으면 처음 값으로 더함 — 다른 값은 건드리지 않음
-    try {
-        $text = [Text.Encoding]::UTF8.GetString($savedSettings).TrimStart([char]0xFEFF)
-        $json = $text | ConvertFrom-Json
-        if ($json.Kiosk -and -not ($json.Kiosk.PSObject.Properties.Name -contains 'EngineerPassword')) {
-            $json.Kiosk | Add-Member -NotePropertyName 'EngineerPassword' -NotePropertyValue 'change-me-engineer'
-            [IO.File]::WriteAllText($settingsPath, ($json | ConvertTo-Json -Depth 10), (New-Object Text.UTF8Encoding($false)))
-            Write-Host 'appsettings.json에 Kiosk:EngineerPassword(처음 값 change-me-engineer)를 더했어요. 엔지니어 포털에 처음 로그인하면 바로 바꾸게 돼요.'
-        }
-    } catch {
-        Write-Host '주의: appsettings.json을 읽지 못해 Kiosk:EngineerPassword를 더하지 못했어요. 엔지니어 포털을 쓰려면 직접 넣어 주세요.'
-    }
+
 }
 
 Write-Host ''

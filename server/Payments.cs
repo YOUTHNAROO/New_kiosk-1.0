@@ -61,6 +61,7 @@ public static class PaymentsApi
         {
             var b = await Http.ReadObject(ctx.Request);
             if (b is null) return Http.Error(400, "요청 본문이 올바른 JSON이 아니에요.");
+            if (b["demo"] is JsonValue flag && flag.TryGetValue<bool>(out var old) && old) return Http.Error(400, "실거래만 받을 수 있어요.");
             var kioskId = J.Clean(J.Str(b["kioskId"]), 64);
             var localId = J.Clean(J.Str(b["localId"]), 100);
             if (kioskId is null || localId is null) return Http.Error(400, "kioskId와 localId가 필요해요.");
@@ -81,7 +82,6 @@ public static class PaymentsApi
                 r.ApprovedAt = Time(b["approvedAt"]);
                 r.Status = status;
                 r.CancelledAt = Time(b["cancelledAt"]);
-                r.Demo = b["demo"] is JsonValue dv && dv.TryGetValue<bool>(out var demo) && demo;
                 r.MemberId = J.Clean(J.Str(b["memberId"]), 64);
                 r.MemberName = MaskName(J.Clean(J.Str(b["memberName"]), 50));
                 r.ReceiptNo = J.Clean(J.Str(b["receiptNo"]), 64);
@@ -108,7 +108,7 @@ public static class PaymentsApi
             DateTimeOffset? from = DateTime.TryParse(q["from"], out var f) ? new DateTimeOffset(f.Date) : null;
             DateTimeOffset? to = DateTime.TryParse(q["to"], out var t) ? new DateTimeOffset(t.Date.AddDays(1)) : null;
             var kioskId = q["kioskId"].ToString();
-            return Results.Json(s.Payments.Read(d => d.Items
+            return Results.Json(s.Payments.Read(d => d.Items.Where(x => !x.Demo)
                 .Where(x => (from is null || (x.ApprovedAt ?? x.ReceivedAt) >= from) && (to is null || (x.ApprovedAt ?? x.ReceivedAt) < to))
                 .Where(x => kioskId.Length == 0 || string.Equals(x.KioskId, kioskId, StringComparison.OrdinalIgnoreCase))
                 .OrderByDescending(x => x.ApprovedAt ?? x.ReceivedAt)

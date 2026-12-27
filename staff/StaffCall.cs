@@ -15,7 +15,6 @@ public sealed class StaffCall
     public DateTimeOffset? CreatedAt { get; init; }
     public string? AckBy { get; init; }
     public DateTime ReceivedAt { get; init; } = DateTime.Now;
-    public bool IsTest { get; init; }
 
     /// <summary>크게 보여 줄 장소 (예: 1층 로비)</summary>
     public string Place => First(Location, KioskName) ?? "키오스크";
@@ -60,18 +59,7 @@ public sealed class StaffCall
         };
     }
 
-    public static StaffCall CreateTest() => new()
-    {
-        Id = "test-" + DateTime.Now.ToString("HHmmssfff"),
-        IsTest = true,
-        KioskId = "TEST",
-        KioskName = "1층 로비 키오스크",
-        Location = "1층 로비",
-        Screen = "step",
-        Service = "parking",
-        Message = "테스트 알림이에요. 실제 호출이 아니에요.",
-        CreatedAt = DateTimeOffset.Now,
-    };
+
 }
 
 /// <summary>SSE staffCallAck 이벤트</summary>

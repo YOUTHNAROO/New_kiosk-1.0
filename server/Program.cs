@@ -171,17 +171,13 @@ var version = Assembly.GetExecutingAssembly().GetName().Version?.ToString(3);
 log.LogInformation("시립마포청소년센터 키오스크 관리 서버 {Version}", version);
 log.LogInformation("데이터 폴더: {Data}", paths.Data);
 
-if (string.IsNullOrEmpty(options.DeviceKey))
-    log.LogError("appsettings.json에 Kiosk:DeviceKey가 비어 있어요. 키오스크와 직원 알림 앱이 연결할 수 없어요.");
-else if (options.DeviceKey == KioskOptions.PlaceholderDeviceKey)
-    log.LogWarning("[보안] DeviceKey가 아직 기본값({Key})이에요. appsettings.json에서 바꾸고, 키오스크·직원 알림 앱에도 같은 값을 넣어 주세요.", KioskOptions.PlaceholderDeviceKey);
+if (options.DeviceKey.Length < 24 || options.DeviceKey == KioskOptions.PlaceholderDeviceKey)
+    log.LogError("기기 연결을 위해 24자 이상의 새 DeviceKey를 설정하세요.");
 
 if (!auth.HasCustomPassword)
 {
     if (!auth.InitialPasswordConfigured)
         log.LogError("appsettings.json에 Kiosk:AdminPassword가 비어 있어서 관리 웹에 처음 로그인할 수 없어요.");
-    else if (auth.UsingPlaceholderPassword)
-        log.LogWarning("[보안] 관리 웹 비밀번호가 아직 처음 값({Password})이에요. 처음 로그인하면 바로 새 비밀번호로 바꾸게 돼요.", KioskOptions.PlaceholderAdminPassword);
     else
         log.LogWarning("관리 웹 비밀번호를 아직 바꾸지 않았어요. 처음 로그인하면 새 비밀번호로 바꾸게 돼요.");
 }
@@ -189,19 +185,12 @@ if (!auth.HasCustomPassword)
 var engineerAuth = app.Services.GetRequiredService<EngineerAuth>();
 if (!engineerAuth.CanLogIn)
     log.LogWarning("엔지니어 포털(/engineer)은 꺼져 있어요. 쓰려면 appsettings.json의 Kiosk:EngineerPassword에 처음 비밀번호를 넣고 서버를 다시 시작해 주세요.");
-else if (engineerAuth.UsingPlaceholderPassword)
-    log.LogWarning("[보안] 엔지니어 포털 비밀번호가 아직 처음 값({Password})이에요. 처음 로그인하면 바로 새 비밀번호로 바꾸게 돼요.", KioskOptions.PlaceholderEngineerPassword);
 else if (!engineerAuth.HasCustomPassword)
     log.LogWarning("엔지니어 포털 비밀번호를 아직 바꾸지 않았어요. 처음 로그인하면 새 비밀번호로 바꾸게 돼요.");
 
 app.Lifetime.ApplicationStarted.Register(() =>
 {
-    var urls = app.Configuration["Urls"] ?? app.Configuration["urls"] ?? "http://0.0.0.0:5300";
-    var port = Regex.Match(urls, @":(\d+)").Groups[1].Value;
-    if (port.Length == 0) port = "5300";
-    log.LogInformation("관리 웹: http://localhost:{Port}", port);
-    foreach (var ip in NetInfo.LanAddresses())
-        log.LogInformation("키오스크·직원 알림 앱에 넣을 서버 주소 후보: http://{Ip}:{Port}", ip, port);
+    foreach (var url in app.Urls) log.LogInformation("운영자 콘솔 {Url}", url);
 });
 
 try

@@ -425,7 +425,6 @@ main:focus { outline: none; }
 .chip { display: inline-flex; align-items: center; gap: 6px; height: 28px; padding: 0 10px; border-radius: 8px; border: 1px solid var(--line); background: var(--surface); font-size: 13px; color: var(--ink-2); }
 .chip b { font-weight: 700; }
 .chip-ok { border-color: #BFE6D7; background: var(--success-soft); color: var(--success-ink); }
-.chip-demo { border-color: #CBD7FA; background: var(--primary-soft); color: var(--primary-ink); }
 .chip-off { color: var(--ink-3); }
 .chip-error { border-color: #F5C2C5; background: var(--danger-soft); color: var(--danger-ink); }
 .kcard-menus { font-size: 13px; color: var(--ink-2); }
@@ -637,3 +636,32 @@ main:focus { outline: none; }
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation-duration: .01ms !important; animation-iteration-count: 1 !important; transition-duration: .01ms !important; }
 }
+
+.way-grid {display:grid;grid-template-columns:minmax(0,1fr) minmax(320px,34%);gap:20px;align-items:start}
+.way-plan,.way-tools {padding:22px;display:grid;gap:16px;min-width:0}
+.way-tools h2,.way-plan h2 {margin:0;font-size:19px}
+.way-buttons,.way-title {display:flex;gap:7px;flex-wrap:wrap;align-items:center}
+.way-title {justify-content:space-between}
+.way-review {background:var(--primary-soft);padding:14px;border-radius:12px}
+.way-tools .btn {min-height:40px;padding-inline:12px}
+.way-plan .fg-map {width:100%;height:auto;cursor:crosshair;touch-action:manipulation}
+.way-plan .fg-room {cursor:inherit}
+.way-plan .fg-route .outline {stroke-width:13px}
+.way-plan .fg-route .track {stroke-width:10px}
+.way-plan .fg-route .flow {stroke-width:7px}
+@media(max-width:1040px){.way-grid{grid-template-columns:1fr}}
+.way-bar,.way-pair,.way-devices,.way-devices > div {display:flex;gap:10px;align-items:center;flex-wrap:wrap}
+.way-bar {margin:0 0 16px}
+.way-bar .select {min-width:205px;width:auto;max-width:100%;margin-left:auto}
+.way-pair {display:grid;grid-template-columns:1fr 1fr;align-items:start}
+.way-plan {align-self:start}
+.way-plan .way-door {fill:#ef6616;stroke:white;stroke-width:5;cursor:pointer}
+.way-plan .way-door:is(:hover,:focus-visible){fill:#203bc9;stroke:#ffc34f;stroke-width:9}
+.way-sync {padding:20px 24px;margin-top:16px}
+.way-sync h2 {font-size:18px;margin:0}
+.way-devices {margin-top:14px}
+.way-devices > div {border:1px solid var(--line);font-size:14px;padding:9px 14px;border-radius:12px}
+.way-plan .fg-route.secondary {opacity:.38}
+.way-plan .fg-route.draft:not(.invalid) .track {stroke:#075b63}
+.way-plan .fg-route.draft:not(.invalid) .flow {stroke:#009d91}
+.way-plan .fg-route .chevron {stroke-width:2}

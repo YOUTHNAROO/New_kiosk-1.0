@@ -286,7 +286,7 @@ sealed class CallPopup : Form
         Invalidate(true);
     }
 
-    string HeadTitle => Call.IsTest ? "직원 호출 · 테스트" : "직원 호출";
+    string HeadTitle => "직원 호출";
 
     protected override void OnPaint(PaintEventArgs e)
     {

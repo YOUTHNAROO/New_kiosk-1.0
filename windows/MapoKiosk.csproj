@@ -9,7 +9,7 @@
     <ImplicitUsings>enable</ImplicitUsings>
     <AssemblyName>MapoKiosk</AssemblyName>
     <RootNamespace>MapoKiosk</RootNamespace>
-    <Version>0.2.0</Version>
+    <Version>1.5.1</Version>
     <Product>시립마포청소년센터 키오스크</Product>
     <ApplicationHighDpiMode>PerMonitorV2</ApplicationHighDpiMode>
     <RuntimeIdentifier>win-x64</RuntimeIdentifier>
@@ -32,7 +32,7 @@
     <PackageReference Include="System.IO.Ports" Version="9.0.0" />
   </ItemGroup>
 
-  <!-- 화면 파일(상위 폴더의 웹 프로토타입)을 실행 파일 옆 web\ 폴더로 복사 -->
+  <!-- 화면 파일(상위 폴더의 웹 화면)을 실행 파일 옆 web\ 폴더로 복사 -->
   <ItemGroup>
     <None Include="appsettings.json" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" ExcludeFromSingleFile="true" />
     <None Include="..\kiosk.html" Link="web\kiosk.html" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" ExcludeFromSingleFile="true" />
@@ -41,4 +41,7 @@
     <None Include="..\assets\**\*" Link="web\assets\%(RecursiveDir)%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" ExcludeFromSingleFile="true" />
   </ItemGroup>
 
+  <ItemGroup>
+    <Compile Include="..\shared\ReleasePackage.cs" Link="ReleasePackage.cs" />
+  </ItemGroup>
 </Project>

@@ -11,7 +11,7 @@ namespace MapoKiosk.Server;
 public sealed class DeviceKeys(KioskOptions options)
 {
     readonly byte[] expected = SHA256.HashData(Encoding.UTF8.GetBytes(options.DeviceKey ?? ""));
-    readonly bool configured = !string.IsNullOrEmpty(options.DeviceKey);
+    readonly bool configured = options.DeviceKey is { Length: >= 24 } && options.DeviceKey != KioskOptions.PlaceholderDeviceKey;
 
     public bool IsValid(HttpRequest request)
     {
@@ -57,7 +57,7 @@ public abstract class PasswordAuth
     {
         this.path = path;
         this.placeholder = placeholder;
-        this.initialPassword = initialPassword ?? "";
+        this.initialPassword = initialPassword is { Length: >= 12 } && initialPassword != placeholder ? initialPassword : "";
         initialHash = SHA256.HashData(Encoding.UTF8.GetBytes(this.initialPassword));
         initialStamp = "init-" + Convert.ToHexStringLower(initialHash)[..16];
         if (File.Exists(path))

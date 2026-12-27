@@ -9,9 +9,11 @@
                               [직원 알림 앱 staff/]  (안내데스크·사무실 PC)
 ```
 
-- 관리 서버: ASP.NET Core (.NET 10), 기본 주소 `http://0.0.0.0:5300`. 센터 안 PC 한 대(예: 사무실 PC)에서 실행.
+- 관리 서버: ASP.NET Core (.NET 10), 기본 주소 `http://127.0.0.1:5300`. 센터 안 PC 한 대(예: 사무실 PC)에서 실행.
 - 모든 요청·응답 본문은 JSON(UTF-8), 속성 이름은 camelCase. 시각은 ISO 8601 문자열(`2026-11-14T10:20:30+09:00`).
 - 오류 응답: HTTP 4xx/5xx + `{ "error": "사람이 읽을 한국어 문장" }`.
+
+관리 서버 연결은 원격 HTTPS 또는 로컬 루프백 HTTP를 사용합니다. 기기 인증 키는 24자 이상, 운영자와 엔지니어의 첫 로그인 비밀번호는 각각 12자 이상으로 설정합니다.
 
 ## 1. 인증
 
@@ -29,15 +31,15 @@
 {
   "revision": 1731547230000,
   "kiosk":   { "id": "KIOSK-01", "name": "1층 로비 키오스크", "location": "1층 로비" },
-  "server":  { "url": "http://192.168.0.10:5300", "deviceKey*": "" },
+  "server":  { "url": "https://kiosk.example.org", "deviceKey*": "" },
   "screen":  { "idleSeconds": 90, "adminPin*": "" },
   "printer": { "enabled": true, "connection": "driver", "name": "", "port": "COM1", "baud": 115200, "feedLines": 4, "paperWidth": 80, "footer": "시립마포청소년센터", "logo": true,
                "business": { "name": "시립마포청소년센터", "number": "105-82-16725", "ceo": "하중래", "address": "서울 마포구 월드컵로 212 (성산동 370)", "tel": "02-3153-5900" } },
   "menus":   { "retake": true, "refund": true, "mcard": true, "parking": true, "comma": true, "facility": true },
-  "member":  { "mode": "demo", "apiUrl": "", "apiKey*": "",
+  "member":  { "mode": "off", "apiUrl": "", "apiKey*": "",
                "platform": { "url": "http://platform.youth.seoul.kr", "basePath": "/be.asp/ty.youth", "centerId": "116", "apiKey*": "", "userId": "KIOSK", "ip": "",
                              "write": false, "postJson": false, "tokenMinutes": 30, "spaceComma": "90000000878", "spaceRental": "90000000879", "spaceGroup": "90000000880" } },
-  "groupDb": { "mode": "demo", "apiUrl": "", "apiKey*": "" },
+  "groupDb": { "mode": "off", "apiUrl": "", "apiKey*": "" },
   "guardian": { "enabled": true, "underAge": 15 },
   "staffQr": { "codes": [ { "id": "SQ-…", "name": "홍길동", "hash": "(SHA-256 소문자 hex 64자)", "createdAt": "ISO", "enabled": true } ] },
   "access":  { "reasons": ["교실 공사중", "대관중", "사용중지", "시설 점검", "행사 준비"],
@@ -46,9 +48,9 @@
     { "id": "want", "title": "콤마에서 시간을 보낼 때, 가장 하고 싶은 것은 무엇인가요?", "type": "multi", "options": ["혼자쉬기", "친구랑 수다", "보드게임", "오락기기", "음악듣기", "공부/자기계발"], "etc": true, "optional": true },
     { "id": "rental", "title": "오늘 빌릴 보드게임이 있나요?", "type": "text", "options": [], "etc": false, "optional": true }
   ] },
-  "memberCard": { "mode": "demo", "input": "keyboard", "port": "COM2", "baud": 9600 },
-  "card":    { "mode": "demo", "agentUrl": "http://127.0.0.1:8090", "van": "KICC", "vanOther": "", "terminalId": "", "allowDeskPayment": true },
-  "parking": { "mode": "demo", "apiUrl": "", "apiKey*": "", "memberMinutes": 120, "showImage": true, "feeText": "무료 시간이 지나면 10분마다 500원이 붙어요." },
+  "memberCard": { "mode": "off", "input": "keyboard", "port": "COM2", "baud": 9600 },
+  "card":    { "mode": "off", "agentUrl": "http://127.0.0.1:8090", "van": "KICC", "vanOther": "", "terminalId": "" },
+  "parking": { "mode": "off", "apiUrl": "", "apiKey*": "", "memberMinutes": 120, "showImage": true, "feeText": "무료 시간이 지나면 10분마다 500원이 붙어요." },
   "staffCall": { "enabled": true, "url": "", "message": "키오스크에서 직원을 호출했어요" }
 }
 ```
@@ -56,31 +58,59 @@
 (실제 JSON 키 이름에는 `*`가 없습니다: `deviceKey`, `adminPin`, `apiKey` — `parking.apiKey`, `member.apiKey`, `groupDb.apiKey`, `member.platform.apiKey` 모두 비밀값.)
 
 - `menus`: 메뉴 id별 켜기(`true`)/끄기(`false`). 끈 메뉴는 처음 화면에서 빠지고 나머지가 칸을 채움. 키가 없으면 켜진 것으로 봄.
-- `member.mode`: 회원 정보 연동 — `demo`(시연 회원) · `platform`(서울시 청소년시설 통합플랫폼 — 기존 짐어스 키오스크와 같은 DB) · `api`(회원관리 시스템 HTTP API) · `off`(연동 안 함: 휴대폰 번호로 회원을 찾지 않음)
+- `member.mode`: 회원 정보 연동 — `platform`(서울시 청소년시설 통합플랫폼 — 기존 짐어스 키오스크와 같은 DB) · `api`(회원관리 시스템 HTTP API) · `off`(연동 안 함: 휴대폰 번호로 회원을 찾지 않음)
 - `member.platform`: 통합플랫폼 키오스크 API (`{url}{basePath}/api/kiosk_golf.pc/…`, 윈도우 앱이 호출). `centerId`: 마포 116. `apiKey`: 기존 키오스크 `Gymus.ini` [SERVER] `API_KEY`(BASE64를 푼 글자). `write`: `true`면 재수강 결제·환불 신청·자유공간 입장 기록을 플랫폼에 저장, `false`면 회원·강좌·공지만 읽고 카드 결제를 숨김(안내데스크 결제). `space*`: 자유공간 이용 상품 코드(01 콤마 · 02 공간대여 · 03 청소년활동단). 통합플랫폼 모드에서는 콤마 회원가입·간편비밀번호·모바일패스가 없고(플랫폼에 그 기능이 없음) 처음 온 번호는 방명록만 써요. 자세한 호출 순서: `기존-키오스크-비교.md` 5장, `windows/README.md` 7장.
-- `memberCard.mode`: 회원증 연동(활동단 회원증 · 콤마 모바일패스) — `demo`(시연 버튼) · `reader`(실제 카드 리더) · `off`(회원증 안 받음, 휴대폰 번호만). `memberCard.input`: `keyboard`(USB 리더가 카드 번호를 키보드처럼 입력) · `serial`(COM 포트 리더 — `port`·`baud`, 기존 키오스크는 COM2 · 9600) · `app`(리더기 SDK — 윈도우 앱이 `card.read` 알림)
-- `groupDb`: 활동단 회원 DB 연동 (활동단 회원증 확인·소속 활동단). `mode`: `demo` · `api` · `off`. `groupDb.apiKey`도 비밀값.
+- `member.platform.limitRetake` 기본값은 false입니다. true이면 `retakeFrom`부터 `retakeTo`까지 매월 표시 범위를 제한합니다. 각 값은 1~31 정수이며 기본값은 1과 31입니다. 항상 서버의 재접수 기간 안에서만 유효합니다.
+- 앱이 방문객 화면에 전달하는 `platformConfigured`와 `serverConfigured`는 키가 설정됐는지를 알려 주는 읽기 전용 값입니다. 연결 성공 여부는 실제 호출에서 확인합니다. `platform.info`의 `retake`가 없거나 유효 시간이 지나면 메뉴를 숨깁니다. 자세한 흐름은 [통합플랫폼 연동](docs/통합플랫폼-연동.md)을 따릅니다.
+- `memberCard.mode`: 회원증 연동(활동단 회원증 · 콤마 모바일패스) — `reader`(실제 카드 리더) · `off`(회원증 안 받음, 휴대폰 번호만). `memberCard.input`: `keyboard`(USB 리더가 카드 번호를 키보드처럼 입력) · `serial`(COM 포트 리더 — `port`·`baud`, 기존 키오스크는 COM2 · 9600) · `app`(리더기 SDK — 윈도우 앱이 `card.read` 알림)
+- `groupDb`: 활동단 회원 DB 연동 (활동단 회원증 확인·소속 활동단). `mode`: `api` · `off`. `groupDb.apiKey`도 비밀값.
 - `guardian`: 콤마 회원가입 때 보호자 연락처 받기. `enabled`(켜기/끄기), `underAge`(이 나이 **미만**이면 받음, 만 나이, 기본 15)
 - `comma.maxAge`: 콤마 이용 나이 상한(만 나이, **이하**, 9–29, 기본 24). 새로 가입하는 사람과 기존 회원 입장 모두에 적용.
   - 회원가입: 나이 고르기에서 `상한+1세 이상`을 고르면 "만 24세까지 가입할 수 있어요" 안내로 끝나고, 생년월일로 계산한 만 나이가 상한을 넘으면 그 화면에서 다시 확인하게 해요. 윈도우 앱도 회원관리 시스템에 보내기 전에 한 번 더 막아요.
   - 기존 회원: 회원 정보의 `birth`(없으면 `age`)로 만 나이를 계산해 상한을 넘으면 "콤마는 만 24세까지 이용할 수 있어요" 안내로 끝나요. 휴대폰 번호로 온 사람은 **간편비밀번호를 확인한 뒤**에만 안내해요(번호만으로 나이를 알 수 없게). 활동단 회원증은 '콤마 이용'만 막히고 활동실 대여는 그대로예요. 생년월일·나이가 둘 다 없는 회원은 막지 않아요.
 - `comma.survey`: 콤마 입장 설문(관리자가 편집). 문항 `{ id(영문·숫자), title, type: "single"(하나) | "multi"(여러 개) | "text"(직접 쓰기), options: [보기], etc: "기타" 보기 추가 여부, optional: 건너뛸 수 있는지 }`. 순서대로 한 화면에 한 문항. 방명록에는 `answers: { [id]: 답 }` 로 저장.
 - `parking.memberMinutes`: 회원증으로 확인한 차량의 무료 주차 시간(분, 기본 120). 예전 `parking.freeMinutes`(목적별)는 더 쓰지 않음(남아 있어도 무시).
-- `staffQr.codes`: 직원 QR. **QR 내용은 저장·전송하지 않고** `hash` = SHA-256(QR 문자열, 앞뒤 공백 제거, UTF-8)의 소문자 hex만. 직원 QR로 할 수 있는 일: 키오스크 관리자 화면 들어가기(PIN 대신), 주차 메뉴에서 차량 직접 등록(무료 시간 고름), 콤마·활동실 메뉴에서 이용 막기·풀기. 시연 모드(`memberCard.mode = demo`)에서는 `DEMO-STAFF`도 직원. 회원관리 API가 `cardType: "staff"`로 알려 주는 직원증도 직원으로 봄.
+- `staffQr.codes`: 직원 QR. **QR 내용은 저장·전송하지 않고** `hash` = SHA-256(QR 문자열, 앞뒤 공백 제거, UTF-8)의 소문자 hex만. 직원 QR로 할 수 있는 일: 키오스크 관리자 화면 들어가기(PIN 대신), 주차 메뉴에서 차량 직접 등록(무료 시간 고름), 콤마·활동실 메뉴에서 이용 막기·풀기. 회원관리 API가 `cardType: "staff"`로 알려 주는 직원증도 직원으로 봄.
 - `access`: 콤마·활동실 이용 제한. `reasons`: 사유 목록(1–20자, 20개까지, 관리자가 더하고 고침). `blocks`: 막아 둔 시간 — `target`: `comma`(콤마 전체) · `room`(`roomId`·`roomName` 필요), `from`/`to`: 키오스크 현지 시각 `yyyy-MM-ddTHH:mm`, `to`가 `""`이면 다시 풀 때까지, `by`: 막은 사람(직원 이름, 키오스크 관리자 설정은 `관리자`, 관리 웹은 `관리 웹`). 키오스크는 끝난 제한을 저장할 때 지움. 막는 동안 콤마 입장을 받지 않고(처음 화면 콤마 칸에 사유 표시), 활동실은 그 시간 칸을 사유와 함께 막아 예약할 수 없음.
 - `parking.showImage`: `true`면 주차관제 시스템이 주는 **입차 사진**을 '내 차를 골라 주세요' 목록과 주차 완료 화면에 함께 보여 줌. 사진이 없는 차량은 글자만. 관리 웹 라벨: 입차 사진 보여 주기 (기본 켜짐)
 - 회원증 확인: 회원증을 대면 키오스크(윈도우 앱)가 회원관리 시스템·활동단 회원 DB에 **있는지·활성인지** 물어 확인. 없거나 만료·정지된 회원증은 이유를 화면에 보이지 않고 "사용할 수 없는 회원증이에요. 1층 안내데스크에 문의해 주세요."만 보여 줌. 회원 API 모양은 `windows/README.md` 7장.
 - `card.van`: `KICC` · `NICE` · `KIS` · `KSNET` · `SMARTRO` · `KOCES` · `JTNET` · `DAOU` · `ETC`(이때 `card.vanOther`에 이름). 화면 라벨: 한국정보통신(KICC), NICE정보통신, KIS정보통신, KSNET, 스마트로, 코세스(KOCES), JTNet, 다우데이타, 기타
 
 - `revision`: 마지막으로 바꾼 시각(Unix ms). 키오스크에서 바꾸든 관리 웹에서 바꾸든 **더 큰 revision이 이깁니다.**
-- `card.mode`: `demo`(항상 승인) · `agent`(결제 에이전트 HTTP) · `off`
-- `card.allowDeskPayment`: `false`면 재수강 결제 방법에서 '안내데스크에서 결제'를 숨김 (관리 웹 라벨: 안내데스크 결제 허용)
-- `parking.mode`: `demo` · `api` · `off`
+- `card.mode`: `agent`(결제 에이전트 HTTP) · `off`
+- `parking.mode`: `api` · `off`
 - `printer.paperWidth`: `58` 또는 `80` (mm)
 - `printer.logo`: 영수증 맨 위에 센터 로고를 흑백으로 찍어요(기본 켬). 그림은 키오스크 데이터 폴더의 `receipt-logo.png`가 있으면 그것, 없으면 화면 파일의 `assets/mapo-logo.png`. 로고를 찍으면 큰 센터 이름 줄 대신 사업장 정보에 `상호` 줄이 들어가요.
 - `printer.business`: 영수증 맨 위 사업장 정보(상호·사업자번호·대표자·주소·전화, 각 100자까지). 통합플랫폼 연동이면 플랫폼의 사업장 정보(`company_info`)를 먼저 써요.
 - `printer.connection`: `driver`(윈도우에 설치된 프린터 `name`) · `serial`(COM 포트 `port`·`baud`로 ESC/POS 직접 출력, 한글 CP949, `feedLines` 줄 올린 뒤 자름 — 기존 키오스크는 COM1 · 115200). `baud`: 9600 · 19200 · 38400 · 57600 · 115200
 - `staffCall.url`: 비우면 `{server.url}/api/kiosk/staff-calls`
+
+### 배치도 설정
+
+`wayfinding`은 미설정 시 null이며 최초 위치는 1층 로비입니다. 도면의 좌표 단위는 원본 1920 × 1080 기준입니다. 관리 화면은 현재 위치와 경유점을 정수로 저장합니다. 도착점과 방향은 wayfinding.shared.floors의 해당 층을 사용하며 미설정인 층은 원본 출구를 사용합니다.
+
+```json
+{"revision":2,"floor":"1F","point":[1090,670],"routes":[
+  {"via":[[1090,796],[1082,833],[1082,939]],"verified":false},
+  {"via":[[1090,558],[1090,467],[1031,467]],"verified":false},
+  {"via":[[1090,558],[1090,467],[1090,430],[1430,430]],"verified":false},
+  {"via":[[1090,693],[1152,693]],"verified":false}
+]}
+```
+
+도면 버전은 설정 변경 시각 revision과 별도입니다. 경로 배열은 각 층의 원본 출구 순서와 일치해야 합니다. 경유점은 최대 40개입니다. 도면 버전, 기기 설치 층, 확인 여부, 도면 경계, 벽 교차 조건을 통과한 경로만 방문객에게 표시합니다.
+
+### 공통 출구 동기화
+
+운영자 인증 후 `GET /api/exit-plan`은 version과 floors를 반환합니다. 초기 version은 0이고 floors는 비어 있습니다. `PUT /api/exit-plan`은 현재 version, 층 코드 floor, 해당 층의 전체 exits 배열을 받습니다. 아래는 문 번호가 0부터 시작하는 B2의 원본 값입니다.
+
+```json
+{"version":0,"floor":"B2","exits":[{"door":3,"kind":"emergency","label":"계단 쪽","direction":4}]}
+```
+
+각 항목은 원본 doors의 고유 인덱스, 종류(exit 또는 emergency), 이름(1~16자), 방향(오른쪽 0부터 시계 방향 45도 단위로 7까지)을 가집니다. 층별 개수는 server/OriginalPlan.json과 같습니다. 정상 응답에는 plan과 변경된 kiosks가 포함됩니다. 중복 문 등은 400, 버전 충돌은 409입니다.
+
+서버는 공통 버전을 올려 기기 설정의 wayfinding.shared에 넣고 설정 revision을 갱신합니다. 온라인 상태 보고 시 새 기기와 다시 연결한 기기도 동기화합니다. 출구 항목이 바뀌면 해당 설치 층의 해당 경로 verified를 해제합니다. 단말별 설정 PUT에서 wayfinding을 보낼 때 최상위 필드 expectedExitVersion으로 조회한 공통 버전을 전달합니다. 단말별 요청의 shared는 무시합니다. 경유점이 없으면 시작점과 출구 사이 구간을 그대로 검증합니다. 복도 초안은 운영자 화면에서 생성하고 via에 저장합니다. 설치 단말은 해당 층의 verified가 true인 경로 중 도면 경계, 벽과 출구 진입 방향 검사를 통과한 경우에만 이동 경로를 표시합니다.
 
 ## 3. 키오스크 → 서버
 
@@ -89,13 +119,13 @@
 ```json
 {
   "kioskId": "KIOSK-01", "name": "1층 로비 키오스크", "location": "1층 로비",
-  "appVersion": "0.2.0", "webVersion": "bundled",
-  "screen": "home", "uptimeSec": 3600,
-  "devices": { "printer": "ok", "card": "demo", "parking": "demo" },
+  "appVersion": "1.5.1", "webVersion": "bundled",
+  "screen": "home", "uptimeSec": 3600, "updateStatus": null,
+  "devices": { "printer": "ok", "card": "off", "parking": "off" },
   "settings": { "...KioskSettings, 비밀값은 빈 문자열": "" }
 }
 ```
-- `devices.*` 값: `ok` · `demo` · `off` · `error`
+- `devices.*` 값: `ok` · `off` · `error`
 - `screen`: `home` · `step` · `result` · `admin`
 
 서버 처리: 키오스크를 등록·갱신(`lastSeen` = 지금). 관리 웹에서 저장한 설정의 revision이 요청의 `settings.revision`보다 크면 응답에 넣고, 아니면 요청의 설정을 서버 사본으로 저장.
@@ -107,13 +137,15 @@
   "settings": null,
   "commands": [ { "id": "c-1", "type": "reload" } ],
   "adsVersion": "9f2c1a",
-  "updates": [ { "id": "r-3", "kind": "web", "version": "2026.11.20-1", "url": "/api/kiosk/releases/r-3/download", "sha256": "..." } ]
+  "updates": [ { "id": "r-3", "kind": "web", "generation": 1, "version": "2026.11.20-1", "url": "/api/kiosk/releases/r-3/download", "sha256": "..." } ]
 }
 ```
 - `settings`: 서버 쪽이 더 새로우면 `KioskSettings` 전체, 아니면 `null`
 - `commands`: 쌓여 있던 명령. 한 번 내려 주면 서버에서 지움. `type`: `reload`(화면 새로고침) · `restart`(앱 재시작) · `syncAds`(광고 바로 다시 받기) · `uploadLogs`(최근 로그 올리기 — 엔지니어 포털 '키오스크 로그')
 - `adsVersion`: 이 키오스크에 보일 광고 목록의 해시. 키오스크는 바뀌었을 때만 광고 목록을 다시 받음
 - `updates`: 이 키오스크에 배포된 최신 릴리스 중 버전이 키오스크가 보고한 버전(`webVersion` / `appVersion`)과 다른 것. 없으면 `[]`
+
+- `updateStatus`는 null 또는 { id, generation, state, message }입니다. receiving, staged, failed와 현재 버전을 운영자 콘솔에서 확인합니다. 웹과 앱은 독립 배포하며 각 기기에서 가장 나중에 지정한 배포를 따릅니다. 중지한 배포는 대체 버전을 자동으로 내리지 않습니다.
 
 ### `GET /api/kiosk/ads?kioskId=KIOSK-01`
 ```json
@@ -138,7 +170,7 @@
 ```json
 { "kioskId": "KIOSK-01", "localId": "PAY-261114-195413-112", "approvalNo": "27375387", "amount": 289560, "item": "아침06A-중급(월수금06시) 외 1건",
   "method": "신용·체크카드", "cardName": "국민카드", "installment": 3, "approvedAt": "ISO", "status": "approved" | "cancelled", "cancelledAt": "ISO | null",
-  "demo": false, "memberId": "00000001", "memberName": "김하늘", "receiptNo": "202611140001",
+  "memberId": "00000001", "memberName": "김하늘", "receiptNo": "202611140001",
   "platform": true, "platformSaved": true, "memberSync": "done" | "failed" | "off" | "manual", "memberSyncMessage": "..." }
 ```
 
@@ -173,7 +205,7 @@
 - `answers`: 관리자가 편집한 설문(`comma.survey`)의 답 `{ 문항 id: 답 }` — 하나 고르기는 문자열, 여러 개는 배열, 직접 쓰기는 문자열, 고르지 않으면 `null`. "기타"는 `"기타: 쓴 내용"`. 시트·CSV 열은 설문 문항 제목으로 만듦.
 - `want`·`wish`·`day`·`rental`: 예전 고정 설문 필드. 설문 문항 id가 같으면 함께 채워 보냄(이전 버전 호환).
 - `guardianPhone`: 만 `guardian.underAge`세 미만 신규 가입자의 보호자 연락처. 관리 웹·시트에는 보이되 키오스크 화면의 '내 정보'에는 보이지 않음.
-- `phone`: 처음 온 방문자는 누른 번호 전체, 회원은 회원 정보의 번호(지금 시연 데이터에서는 가린 번호)
+- `phone`: 처음 온 방문자는 누른 번호 전체, 회원은 회원 정보의 번호
 - `via`: `card` · `phone`, `cardType`: `group`(활동단 회원증) · `comma`(콤마 모바일패스) · `null`
 응답 `{ "id": "gb-31" }`. 같은 `kioskId`+`localId`를 다시 보내면 기존 건을 돌려줌(재전송 안전). 서버는 SSE `guestbook`(관리 웹만)을 보내고, 구글 스프레드시트 연동이 켜져 있으면 시트로 넘김(6장).
 
@@ -185,7 +217,7 @@
 ### `GET /api/kiosk/releases?kioskId=KIOSK-01` — 엔지니어 설정: 배포 버전 목록
 `X-Device-Key` 필요. 서버에 올라간 **모든** 릴리스(최신순). 엔지니어가 키오스크에서 골라 설치(되돌리기 포함).
 ```json
-[ { "id": "r-3", "kind": "web", "version": "2026.11.20-1", "notes": "…", "createdAt": "ISO", "size": 123456, "sha256": "…", "url": "/api/kiosk/releases/r-3/download", "deployed": true } ]
+[ { "id": "r-3", "kind": "web", "generation": 1, "version": "2026.11.20-1", "notes": "…", "createdAt": "ISO", "size": 123456, "sha256": "…", "url": "/api/kiosk/releases/r-3/download", "deployed": true } ]
 ```
 - `deployed`: 이 키오스크(또는 전체)에 배포된 최신 릴리스인지
 
@@ -237,7 +269,8 @@ data: {"id":"sc-12","ackBy":"안내데스크 김OO","ackAt":"..."}
 | `GET /api/refunds` · `PUT /api/refunds/{id}` | 목록 · `{ status, memo }` 수정 |
 | `GET /api/staff-calls` | 최근 200건 |
 | `GET /api/releases` · `POST /api/releases` | 목록 · multipart `file`(zip), `kind`(`web`·`app`), `version`, `notes` |
-| `POST /api/releases/{id}/deploy` | `{ "kioskIds": null }`(전체) 또는 `["KIOSK-01"]` |
+| `POST /api/releases/{id}/deploy` | `{ "kioskIds": null }`(전체) 또는 `{ "kioskIds": ["KIOSK-01"] }` |
+| `POST /api/releases/{id}/pause` | 해당 버전의 신규 전달 중지 |
 | `GET /api/events` | SSE (위 4장) |
 
 | `GET /api/guestbook?from=2026-11-01&to=2026-11-30` | 콤마 방명록 목록 (최신순) |

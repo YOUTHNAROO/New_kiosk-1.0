@@ -21,9 +21,11 @@ public sealed class KioskSettings
     /// <summary>매일 이 시각(0–23)에 화면을 새로 불러 메모리를 정리. -1이면 끔</summary>
     public int DailyReloadHour { get; set; } = 4;
     /// <summary>처음 설치할 때 쓰는 관리자 PIN (숫자 4자리). 그 뒤로는 키오스크 관리자 화면·관리 웹에서 바꿉니다.</summary>
+    public string ServerUrl { get; set; } = "";
+    public string DeviceKey { get; set; } = "";
     public string AdminPin { get; set; } = "";
     /// <summary>엔지니어 설정에 들어가는 고정 엔지니어 QR의 SHA-256 (소문자 hex). 원래 코드는 '엔지니어/엔지니어-QR.html'</summary>
-    public string EngineerQrHash { get; set; } = "73a7f969f9b4e19b8add7de172acaa75d90be07269074f684519a8583476f7ac";
+    public string EngineerQrHash { get; set; } = "";
     /// <summary>화면 파일 폴더. 비우면 실행 파일 옆 web 폴더</summary>
     public string? WebRoot { get; set; }
 
@@ -57,7 +59,7 @@ public sealed class KioskSettings
         var hour = (int?)v["dailyReloadHour"] ?? 4;
         if (hour is < -1 or > 23) throw new KioskException("매일 새로고침 시각은 끔(-1) 또는 0–23시예요.");
         var page = ((string?)v["startPage"] ?? "kiosk.html").Trim();
-        if (!Regex.IsMatch(page, @"^[w-/]+.html$") || page.Contains("..")) throw new KioskException("시작 페이지는 web 폴더 안의 .html 파일 이름이에요 (예: kiosk.html).");
+        if (!Regex.IsMatch(page, @"^[a-zA-Z0-9_-]+\.html$") || page.Contains("..")) throw new KioskException("시작 페이지는 web 폴더 안의 .html 파일 이름이에요 (예: kiosk.html).");
         JsonObject f = [];
         try { if (File.Exists(FilePath) && JsonNode.Parse(File.ReadAllText(FilePath), documentOptions: new JsonDocumentOptions { CommentHandling = JsonCommentHandling.Skip, AllowTrailingCommas = true }) is JsonObject o) f = o; }
         catch (Exception ex) { Log.Warn($"appsettings.json 을 새로 만듭니다: {ex.Message}"); }

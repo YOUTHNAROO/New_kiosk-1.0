@@ -8,6 +8,7 @@ public sealed class MainForm : Form
 {
     readonly KioskSettings s;
     readonly WebView2 web = new() { Dock = DockStyle.Fill, DefaultBackgroundColor = Color.Black };
+    readonly System.Windows.Forms.Timer retryIdle = new() { Interval = 4_000 };
     readonly System.Windows.Forms.Timer dailyTimer = new() { Interval = 60_000 };
     readonly ConfigStore cfg;
     readonly RefundStore refunds = new();
@@ -20,6 +21,10 @@ public sealed class MainForm : Form
     string readerKey = "";
     string webRoot;
     string? pendingWebRoot;   // 이용 중에는 화면을 바꾸지 않고 처음 화면으로 돌아왔을 때 적용
+    Staged? staged, testing;
+    string? pendingCommand;
+    bool checking;
+    readonly System.Windows.Forms.Timer watchdog = new() { Interval = 25000 };
     bool allowClose;
     DateTime lastDailyReload = DateTime.MinValue;
 
@@ -68,6 +73,14 @@ public sealed class MainForm : Form
         server.Command += (type) => BeginInvoke(() => OnCommand(type));
         server.WebUpdated += (folder) => BeginInvoke(() => { pendingWebRoot = folder; OnScreenChanged(server.Screen); });
 
+        server.Ready += release => BeginInvoke(() => { staged = release; OnScreenChanged(server.Screen); });
+        retryIdle.Tick += (_,_) => {
+            if (testing==null && (staged!=null || pendingWebRoot!=null || pendingCommand!=null))
+                OnScreenChanged(server.Screen);
+        };
+        retryIdle.Start();
+        FormClosed += (_,_) => retryIdle.Dispose();
+        watchdog.Tick += (_,_) => RestoreWeb();
         if (s.HideCursor) Cursor.Hide();
         if (s.KeepScreenOn) NativeMethods.KeepAwake(true);
     }
@@ -150,27 +163,86 @@ public sealed class MainForm : Form
         (Uri.TryCreate(uri, UriKind.Absolute, out var u) && u.Host.Equals(s.HostName, StringComparison.OrdinalIgnoreCase));
 
     /// <summary>화면이 바뀔 때마다 (JS app.state). 처음 화면이면 기다리던 화면 업데이트를 적용</summary>
-    public void OnScreenChanged(string screen)
+    void NavigateWeb(string folder)
     {
-        if (pendingWebRoot == null || screen != "home" || web.CoreWebView2 == null) return;
-        var core = web.CoreWebView2;
-        webRoot = pendingWebRoot;
-        pendingWebRoot = null;
+        var core=web.CoreWebView2;
         core.ClearVirtualHostNameToFolderMapping(s.HostName);
-        core.SetVirtualHostNameToFolderMapping(s.HostName, webRoot, CoreWebView2HostResourceAccessKind.Allow);
-        core.Navigate(StartUrl);
-        Log.Info($"새 화면 버전 적용: {webRoot}");
+        core.SetVirtualHostNameToFolderMapping(s.HostName,folder,CoreWebView2HostResourceAccessKind.Allow);
+        server.Screen="boot";
+        core.Navigate(StartUrl+"?v="+Guid.NewGuid().ToString("N"));
+    }
+
+    void RestoreWeb()
+    {
+        watchdog.Stop();
+        if(testing==null)return;
+        server.Finish(testing,false);
+        testing=null;
+        NavigateWeb(webRoot);
+    }
+
+    public async void OnScreenChanged(string screen)
+    {
+        if(screen!="home" || web.CoreWebView2==null || checking)return;
+        if(testing!=null)
+        {
+            watchdog.Stop();
+            try {
+                server.Finish(testing,true);
+                webRoot=testing.Folder;
+                testing=null;
+            } catch(Exception ex){Log.Error("화면 전환 실패",ex);RestoreWeb();return;}
+        }
+        ServerClient.MarkStarted();
+        if(staged==null && pendingWebRoot==null && pendingCommand==null)return;
+        checking=true;
+        try
+        {
+            // 다운로드 중 방문객이 메뉴를 열었을 수 있다. 입력을 잠그고 적용 직전에 다시 확인한다.
+            var ready=await web.CoreWebView2.ExecuteScriptAsync(
+                "(()=>{if(window.kiosk?.state.screen!=='home'||document.querySelector('.kk-scrim,.kka'))return false;document.body.inert=true;return true;})()");
+            if(ready!="true")return;
+            if(staged is { Kind: "app" } app)
+            {
+                ServerClient.StartUpdater(app);
+                Quit();
+            }
+            else if(staged!=null)
+            {
+                await web.CoreWebView2.Profile.ClearBrowsingDataAsync(CoreWebView2BrowsingDataKinds.DiskCache);
+                testing=staged;
+                staged=null;
+                watchdog.Start();
+                NavigateWeb(testing.Folder);
+            }
+            else if(pendingWebRoot!=null)
+            {
+                webRoot=pendingWebRoot;
+                pendingWebRoot=null;
+                NavigateWeb(webRoot);
+            }
+            else
+            {
+                var cmd=pendingCommand;
+                pendingCommand=null;
+                if(cmd=="restart")Program.Restart();else web.CoreWebView2.Reload();
+            }
+        }
+        catch(Exception ex)
+        {
+            Log.Error("업데이트 적용 실패",ex);
+            if(staged!=null)server.Finish(staged,false);
+            staged=null;
+            if(testing!=null)RestoreWeb();else web.CoreWebView2.Reload();
+        }
+        finally{checking=false;}
     }
 
     void OnCommand(string type)
     {
-        switch (type)
-        {
-            case "reload": web.CoreWebView2?.Reload(); break;
-            case "restart": Program.Restart(); break;
-            case "exit-for-update": Quit(); break;
-            default: Log.Warn($"알 수 없는 명령: {type}"); break;
-        }
+        if(type is not ("reload" or "restart"))return;
+        pendingCommand=type;
+        OnScreenChanged(server.Screen);
     }
 
     void OnProcessFailed(object? sender, CoreWebView2ProcessFailedEventArgs e)

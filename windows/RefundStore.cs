@@ -28,8 +28,8 @@ public sealed class RefundStore
             r["status"] ??= "received";
             r["synced"] = false;
             items.Insert(0, r);
-            if (items.Count > 300) items.RemoveRange(300, items.Count - 300);
-            Save();
+            items.RemoveAll(x => (bool?)x["synced"] == true && DateTimeOffset.TryParse((string?)x["createdAt"], out var time) && time < DateTimeOffset.Now.AddDays(-7));
+            try { Save(); } catch { items.Remove(r); throw; }
         }
         Log.Info($"[환불 신청] {(string?)r["receiptNo"]} 저장");
     }
@@ -86,6 +86,6 @@ public sealed class RefundStore
             File.WriteAllText(tmp, JsonSerializer.Serialize(items, new JsonSerializerOptions { WriteIndented = true }));
             File.Move(tmp, FilePath, overwrite: true);
         }
-        catch (Exception ex) { Log.Error("refunds.json 저장 실패", ex); }
+        catch (Exception ex) { Log.Error("refunds.json 저장 실패", ex); throw new KioskException("저장하지 못했어요. 1층 안내데스크에 문의해 주세요."); }
     }
 }

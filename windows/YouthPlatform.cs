@@ -15,8 +15,8 @@ namespace MapoKiosk;
    기존 프로그램의 로그(REST_*.txt)와 실행 파일에서 확인한 순서·필드 이름을 그대로 따릅니다.
    · 로그인     POST login/p { api_key, user_mac, user_ip } → ResultData[0].Token
    · 회원       membercard_info(카드) · member_search_phone · freespace_member_search_phone → member_info
-   · 재등록     repayment_member_valid_list → repayment_recalc → trs_no(T·CARD·PA) → Insert_Save_Data_Multi
-                → 카드 승인 → approval_insert → Update_Save_Data → CF_Receipt_Print
+   · 재등록     repayment_member_valid_list → repayment_recalc → 접수 일정·date_time → trs_no(T) → Insert_Save_Data_Multi
+                → 카드 승인 → trs_no(CARD·PA) → approval_insert → Update_Save_Data → company_info → CF_Receipt_Print
    · 환불 신청  Member_Current_List · Refund_Reason_List · common_code_list(H26 은행) → refund_request_save_data
    · 자유공간   freespace_get_product → wf_day_save_insert_new_v2(0원) → Update_Save_Data(U1) → wf_freespace_enter_insert
    · 화면       search_notice(공지) · center_holiday_check(휴관일) · repayment_term(재등록 기간) · system_setting
@@ -36,7 +36,8 @@ public sealed class YouthPlatform(KioskConfig.PlatformPart p)
 
     string Api => p.Url.TrimEnd('/') + "/" + p.BasePath.Trim('/') + "/api/kiosk_golf.pc/";
     string Center => p.CenterId;
-    static string Today => DateTime.Now.ToString("yyyyMMdd");
+    readonly SemaphoreSlim infoGate = new(1, 1);
+    readonly SemaphoreSlim paymentGate = new(1, 1);
     static readonly CultureInfo Inv = CultureInfo.InvariantCulture;
 
     /* ---- 통신 ------------------------------------------------------------ */
@@ -70,10 +71,10 @@ public sealed class YouthPlatform(KioskConfig.PlatformPart p)
             using var res = await Http.Client.PostAsJsonAsync(Api + "login/p", new { api_key = p.ApiKey, user_mac = mac, user_ip = string.IsNullOrWhiteSpace(p.Ip) ? ip : p.Ip }, ct);
             var j = await ReadAsync(res, ct);
             var row = (j["ResultData"] as JsonArray)?.FirstOrDefault() as JsonObject;
-            token = (string?)row?["Token"] ?? throw new KioskException("통합플랫폼 로그인에 실패했어요. API 키를 확인해 주세요.");
+            if (string.IsNullOrWhiteSpace(S(row?["Token"])) || S(row?["Center_ID"]) != Center)
+                throw new KioskException("통합플랫폼 로그인 정보와 센터 ID를 확인해 주세요.");
+            token = S(row?["Token"]);
             tokenAt = DateTime.Now;
-            var cid = (string?)row?["Center_ID"];
-            if (!string.IsNullOrEmpty(cid) && cid != Center) Log.Warn($"[통합플랫폼] 로그인한 센터 ID({cid})가 설정({Center})과 달라요.");
         }
         finally { loginGate.Release(); }
     }
@@ -84,7 +85,11 @@ public sealed class YouthPlatform(KioskConfig.PlatformPart p)
         if (!res.IsSuccessStatusCode) throw new HttpRequestException($"HTTP {(int)res.StatusCode}");
         var j = JsonNode.Parse(string.IsNullOrWhiteSpace(text) ? "{}" : text) as JsonObject ?? [];
         j.Remove("sql"); // 서버가 SQL 문을 함께 돌려주는 경우가 있어 남기지 않음
-        var code = (int?)Num(j["Result"]?["ResultCode"]) ?? 0;
+        // 결과 코드가 없는 응답으로 등록·환불·입장 성공을 알리지 않는다.
+        var resultCode = Num((j["Result"] as JsonObject)?["ResultCode"]);
+        if (resultCode is null or < int.MinValue or > int.MaxValue)
+            throw new KioskException("통합플랫폼 처리 결과를 확인하지 못했어요. 안내데스크에 문의해 주세요.");
+        var code = (int)resultCode.Value;
         if (code != 0)
         {
             var msg = (string?)j["Result"]?["ResultMsg"];
@@ -100,7 +105,7 @@ public sealed class YouthPlatform(KioskConfig.PlatformPart p)
         return r;
     }
 
-    /// <summary>호출 하나. 실패하면 한 번 다시 로그인해서 시도 (기존 프로그램도 자주 다시 로그인함)</summary>
+    /// <summary>조회만 통신 오류 시 재시도한다. 일련번호 발급과 저장은 중복 실행하지 않는다.</summary>
     async Task<JsonObject> Call(HttpMethod m, string path, IDictionary<string, string?>? query, HttpContent? body, CancellationToken ct)
     {
         var url = Api + path + (query is { Count: > 0 } ? "?" + string.Join("&", query.Select(kv => $"{kv.Key}={Uri.EscapeDataString(kv.Value ?? "")}")) : "");
@@ -119,7 +124,7 @@ public sealed class YouthPlatform(KioskConfig.PlatformPart p)
             catch (KioskException) { throw; }
             catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
             {
-                if (attempt == 0) { token = null; continue; }
+                if (attempt == 0 && m == HttpMethod.Get && path is not ("global/trs_no" or "global/jjim_cancel" or "global/kiosk_member_cancel")) { token = null; continue; }
                 LastError = Http.Short(ex);
                 Log.Error($"[통합플랫폼] {path} 실패", ex); // 주소에 휴대폰 번호가 있을 수 있어 경로만 남김
                 throw new KioskException(Trouble);
@@ -154,21 +159,83 @@ public sealed class YouthPlatform(KioskConfig.PlatformPart p)
     }
 
     /* ---- 화면 정보: 공지 · 휴관일 · 재등록 기간 ------------------------------ */
-    public async Task<object> InfoAsync(CancellationToken ct)
+    sealed record Schedule(DateTime Now, int Start, int End, bool Holiday, bool Allowed, string NewStart, string NewEnd)
+    {
+        public static bool Includes(int day, int first, int last) => first <= last ? day >= first && day <= last : day >= first || day <= last;
+        public bool Visible => Allowed && Includes(Now.Day, Start, End);
+        public bool Open => Visible && !Holiday && Now.DayOfWeek switch
+        {
+            DayOfWeek.Sunday => false,
+            DayOfWeek.Saturday => Now.Hour is >= 9 and < 18,
+            _ => Now.Hour is >= 7 and < 20
+        };
+    }
+    Schedule? schedule;
+    long syncedAt;
+    bool? deductUse;
+
+    async Task<DateTime> ServerTime(CancellationToken ct)
+    {
+        var date = Rows(await Get("date_time", new Dictionary<string, string?>(), ct)).FirstOrDefault();
+        if (!DateTime.TryParseExact(S(date?["TO_DATE"]), "yyyyMMddHHmmss", Inv, DateTimeStyles.None, out var now))
+            throw new KioskException("통합플랫폼 시각을 확인하지 못했어요.");
+        return now;
+    }
+
+    async Task<Schedule> ReadSchedule(CancellationToken ct)
     {
         var term = Rows(await Get("repayment_term", new Dictionary<string, string?> { ["as_center_id"] = Center }, ct)).FirstOrDefault() as JsonObject;
         var hol = Rows(await Get("center_holiday_check", new Dictionary<string, string?> { ["center_id"] = Center }, ct)).FirstOrDefault() as JsonObject;
-        var notices = Rows(await Get("search_notice", new Dictionary<string, string?> { ["center_id"] = Center }, ct))
-            .Select(n => S(n?["Content"]) is { Length: > 0 } c ? c : S(n?["title"])).Where(x => x.Length > 0).Take(10).ToList();
-        var sys = Rows(await Get("system_setting", new Dictionary<string, string?> { ["Center_ID"] = Center }, ct)).FirstOrDefault() as JsonObject;
-        return new
+        var start = Num(term?["Rerequisition_start_day"]);
+        var end = Num(term?["Rerequisition_end_day"]);
+        var count = Num(hol?["cnt"]);
+        if (start is not (>= 1 and <= 31) || end is not (>= 1 and <= 31) || count is not >= 0)
+            throw new KioskException("통합플랫폼의 재접수 기간과 휴관 여부를 확인하지 못했어요.");
+        var now = await ServerTime(ct);
+        var allowed = !p.LimitRetake || Schedule.Includes(now.Day, p.RetakeFrom, p.RetakeTo);
+        return new Schedule(now, (int)start.Value, (int)end.Value, count > 0, allowed,
+            S(term?["Kiosk_New_Start_Date"]), S(term?["Kiosk_New_End_Date"]));
+    }
+
+    public async Task<object> InfoAsync(CancellationToken ct)
+    {
+        await infoGate.WaitAsync(ct);
+        try
         {
-            retake = new { startDay = I(term?["Rerequisition_start_day"]), endDay = I(term?["Rerequisition_end_day"]), newStart = S(term?["Kiosk_New_Start_Date"]), newEnd = S(term?["Kiosk_New_End_Date"]) },
-            holiday = I(hol?["cnt"]) > 0,
-            notices,
-            deductUse = S(sys?["Deduct_Use_Yn"]) == "Y",
-            write = p.Write,
-        };
+            var notices = new List<string>();
+            try
+            {
+                notices = Rows(await Get("search_notice", new Dictionary<string, string?> { ["center_id"] = Center }, ct))
+                    .Select(n => S(n?["Content"]) is { Length: > 0 } c ? c : S(n?["title"])).Where(x => x.Length > 0).Take(10).ToList();
+            }
+            catch (Exception ex) when (ex is KioskException or PlatformException) { Log.Warn("[통합플랫폼] 공지 조회 실패"); }
+            if (deductUse == null)
+            {
+                try
+                {
+                    var sys = Rows(await Get("system_setting", new Dictionary<string, string?> { ["Center_ID"] = Center }, ct)).FirstOrDefault();
+                    deductUse = S(sys?["Deduct_Use_Yn"]) == "Y";
+                }
+                catch (Exception ex) when (ex is KioskException or PlatformException) { Log.Warn("[통합플랫폼] 설정 조회 실패"); }
+            }
+            // 공지와 독립적으로 3분마다 갱신하고 날짜가 바뀌면 즉시 다시 확인한다.
+            var elapsed = TimeSpan.FromMilliseconds(Environment.TickCount64 - syncedAt);
+            if (schedule == null || elapsed.TotalMinutes >= 3 || (schedule.Now + elapsed).Date != schedule.Now.Date)
+            {
+                schedule = null;
+                try { schedule = await ReadSchedule(ct); syncedAt = Environment.TickCount64; elapsed = TimeSpan.Zero; }
+                catch (Exception ex) when (ex is KioskException or PlatformException) { Log.Warn("[통합플랫폼] 재접수 일정 확인 실패"); }
+            }
+            var current = schedule == null ? null : schedule with { Now = schedule.Now + elapsed };
+            return new
+            {
+                retake = current == null ? null : new { startDay = current.Start, endDay = current.End, newStart = current.NewStart, newEnd = current.NewEnd,
+                    visible = current.Visible, open = current.Open, validSeconds = Math.Min(75, 3600 - current.Now.Minute * 60 - current.Now.Second) },
+                serverTime = current?.Now.ToString("yyyy-MM-ddTHH:mm:ss", Inv),
+                holiday = current?.Holiday ?? false, notices, deductUse, write = p.Write,
+            };
+        }
+        finally { infoGate.Release(); }
     }
 
     /* ---- 회원 --------------------------------------------------------------- */
@@ -257,11 +324,14 @@ public sealed class YouthPlatform(KioskConfig.PlatformPart p)
     /// <summary>개월 수를 바꿔 금액 다시 계산 (repayment_recalc). 금액은 늘 플랫폼이 계산한 값을 씀</summary>
     public async Task<JsonArray> RetakeQuoteAsync(string memberCode, JsonArray items, CancellationToken ct)
     {
+        if (string.IsNullOrWhiteSpace(memberCode) || items.Count == 0) throw new KioskException("회원과 강좌를 확인해 주세요.");
         var req = new JsonArray();
         foreach (var it in items)
         {
             var r = it?["raw"] as JsonObject ?? throw new KioskException("강좌 정보가 없어요. 처음부터 다시 해 주세요.");
-            var months = Math.Clamp((int?)Num(it?["months"]) ?? 1, 1, 12);
+            if (Num(it?["months"]) is not (1 or 3 or 6 or 12) || string.IsNullOrWhiteSpace(S(r["Sales_Code"])))
+                throw new KioskException("강좌와 신청 개월 수를 확인해 주세요.");
+            var months = I(it?["months"]);
             var start = S(r["Start_Date"]);
             req.Add(new JsonObject
             {
@@ -274,11 +344,17 @@ public sealed class YouthPlatform(KioskConfig.PlatformPart p)
             ["as_center_id"] = Center, ["as_member_code"] = memberCode, ["repayment_recalc"] = new JsonObject { ["repayment_recalc"] = req }.ToJsonString(),
         }, ct);
         var rows = Rows(j);
+        if (rows.Count != items.Count) throw new KioskException("신청한 강좌와 금액 계산 결과가 달라요.");
         var out_ = new JsonArray();
         for (var i = 0; i < items.Count; i++)
         {
             var q = rows.Count > i ? rows[i] as JsonObject : null;
-            if (q == null) throw new KioskException("금액을 계산하지 못했어요. 1층 안내데스크로 와 주세요.");
+            if (q == null || S(q["Member_Code"]) != memberCode || S(q["Sales_Code"]) != S(req[i]?["as_sales_code"]) ||
+                Num(q["Month_Qty"]) != Num(req[i]?["as_month_qty"]) || Num(q["Receive_Amount"]) is not (>= 0 and <= int.MaxValue) ||
+                Num(q["Unit_Price"]) is not (>= 0 and <= int.MaxValue) || S(q["Start_Date"]) != S(req[i]?["as_start_date"]) ||
+                !DateTime.TryParseExact(S(q["Start_Date"]), "yyyyMMdd", Inv, DateTimeStyles.None, out var from) ||
+                !DateTime.TryParseExact(S(q["End_Date"]), "yyyyMMdd", Inv, DateTimeStyles.None, out var to) || from > to)
+                throw new KioskException("강좌와 수강료를 확인하지 못했어요. 1층 안내데스크로 와 주세요.");
             out_.Add(new JsonObject
             {
                 ["id"] = (string?)items[i]?["id"], ["months"] = I(q["Month_Qty"]),
@@ -291,24 +367,57 @@ public sealed class YouthPlatform(KioskConfig.PlatformPart p)
         return out_;
     }
 
-    async Task<int> SeqAsync(string prefix, CancellationToken ct) =>
-        I((Rows(await Get("trs_no", new Dictionary<string, string?> { ["as_Center_ID"] = Center, ["as_Date"] = prefix + Today }, ct)).FirstOrDefault())?["State"]);
+    async Task<int> SeqAsync(string prefix, string day, CancellationToken ct)
+    {
+        var row = Rows(await Get("trs_no", new Dictionary<string, string?> { ["as_Center_ID"] = Center, ["as_Date"] = prefix + day }, ct)).FirstOrDefault();
+        if (Num(row?["State"]) is not (> 0 and <= int.MaxValue)) throw new KioskException("거래번호를 확인하지 못했어요.");
+        return I(row?["State"]);
+    }
 
     /// <summary>재등록 결제 — 기존 키오스크와 같은 순서. pay: 카드 승인 함수(금액, 할부) → 결과</summary>
-    public async Task<JsonObject> RetakePayAsync(JsonObject member, JsonArray items, int installment, Func<int, int, Task<PaymentResult>> pay, Func<JsonObject, JsonObject?, Task> print, CancellationToken ct)
+    public async Task<JsonObject> RetakePayAsync(JsonObject member, JsonArray items, int installment, int expectedTotal, Func<int, int, Task<PaymentResult>> pay, Func<JsonObject, JsonObject?, Task<bool>> print, CancellationToken ct)
     {
         RequireWrite();
-        var code = (string?)member["id"] ?? throw new KioskException("회원 정보가 없어요.");
+        if (!await paymentGate.WaitAsync(0, ct)) throw new KioskException("이미 접수를 처리하고 있어요.");
+        try { return await RegisterAsync(member, items, installment, expectedTotal, pay, print, ct); }
+        finally { paymentGate.Release(); }
+    }
+
+    async Task<JsonObject> RegisterAsync(JsonObject member, JsonArray selected, int installment, int expectedTotal, Func<int, int, Task<PaymentResult>> pay, Func<JsonObject, JsonObject?, Task<bool>> print, CancellationToken ct)
+    {
+        var code = S(member["id"]);
+        if (string.IsNullOrWhiteSpace(code) || selected.Count == 0) throw new KioskException("회원과 강좌를 확인해 주세요.");
+        // 화면에서 받은 가격·할인·반 정보는 저장에 사용하지 않는다.
+        var eligible = await RetakeListAsync(code, ct);
+        var items = new JsonArray();
+        var ids = new HashSet<string>();
+        foreach (var pick in selected)
+        {
+            var id = S(pick?["id"]);
+            var matches = eligible.OfType<JsonObject>().Where(x => S(x["id"]) == id).ToArray();
+            if (!ids.Add(id) || matches.Length != 1) throw new KioskException("재수강 가능한 강좌가 바뀌었어요. 다시 확인해 주세요.");
+            var item = matches[0];
+            item["months"] = I(pick?["months"]);
+            items.Add(item.DeepClone());
+        }
         var quotes = await RetakeQuoteAsync(code, items, ct); // 화면이 보낸 금액이 아니라 다시 계산한 금액으로 결제
         var total = quotes.Sum(q => (int?)q?["amount"] ?? 0);
-        var trsNo = Today + (await SeqAsync("T", ct)).ToString("0000");
+        if (quotes.Count != items.Count || total < 0 || total != expectedTotal)
+            throw new KioskException("수강료가 변경되었어요. 금액을 다시 확인해 주세요.");
+        if (total == 0) throw new KioskException("전액 감면 강좌는 1층 안내데스크에서 신청해 주세요.");
+        if (installment != 0 && (total < 50000 || installment is < 2 or > 12)) throw new KioskException("할부 개월 수를 확인해 주세요.");
+        var scheduleNow = await ReadSchedule(ct);
+        if (!scheduleNow.Open) throw new KioskException("지금은 재접수 가능한 날짜 또는 시간이 아니에요.");
+        var day = scheduleNow.Now.ToString("yyyyMMdd", Inv);
+        var started = Environment.TickCount64;
+        var trsNo = day + (await SeqAsync("T", day, ct)).ToString("0000");
         var lines = new JsonArray();
         for (var i = 0; i < items.Count; i++)
         {
             var r = (JsonObject)items[i]!["raw"]!; var q = (JsonObject)quotes[i]!["quote"]!;
             lines.Add(new JsonObject
             {
-                ["center_id"] = Center, ["trs_no"] = trsNo, ["member_code"] = code, ["sales_date"] = Today,
+                ["center_id"] = Center, ["trs_no"] = trsNo, ["member_code"] = code, ["sales_date"] = day,
                 ["sales_division"] = S(r["Sales_Division"]), ["sales_code"] = S(r["Sales_Code"]),
                 ["discount_code"] = S(q["Discount_Code"]) is { Length: > 0 } dc ? dc : "00001", ["discount_amount"] = S(q["Discount_Amount"]),
                 ["location_code"] = S(r["Location_Code"]), ["locker_no"] = S(r["Locker_No"]), ["sales_item_name"] = S(r["Sales_Item_Name"]),
@@ -322,44 +431,53 @@ public sealed class YouthPlatform(KioskConfig.PlatformPart p)
         Log.Info($"[통합플랫폼] 재등록 접수 {trsNo} ({items.Count}건, {total:N0}원)");
 
         PaymentResult paid;
-        try { paid = total > 0 ? await pay(total, installment) : new PaymentResult(true, "", null, false); }
+        try { paid = await pay(total, installment); }
         catch { await CancelPendingAsync(CancellationToken.None); throw; }
         if (!paid.Approved) { await CancelPendingAsync(CancellationToken.None); throw new KioskException(paid.Message ?? "카드 결제가 승인되지 않았어요."); }
 
-        // 결제는 됐으니 여기부터 실패하면 안내데스크에서 맞춰야 함 → 다시 시도하고, 끝까지 안 되면 그대로 알림
-        var d = paid.Detail ?? [];
-        var salesSeq = await SeqAsync("CARD", ct);
-        var paySeq = await SeqAsync("PA", ct);
-        var now = DateTime.Now;
-        var appr = new Dictionary<string, string?>
+        Dictionary<string, string?> appr;
+        // 승인 이후 통신 단절이나 불명확한 응답은 결제 화면으로 돌려보내지 않는다.
+        try
         {
-            ["gubun"] = "D1", ["center_id"] = Center, ["sales_date"] = Today, ["sales_seq"] = salesSeq.ToString(), ["trs_no"] = trsNo,
-            ["card_no"] = (string?)d["cardNo"] ?? "", ["installment"] = installment.ToString("00"), ["approval_amount"] = total.ToString(),
-            ["deal_type"] = "1", ["process_flag"] = "I", ["approval_no"] = paid.ApprovalNo ?? "", ["card_name"] = (string?)d["cardName"] ?? "",
-            ["purchase_code"] = (string?)d["purchaseCode"] ?? "", ["card_affiliate"] = (string?)d["acquirer"] ?? "", ["terminal_id"] = (string?)d["terminalId"] ?? "",
-            ["manual_yn"] = "N", ["cancel_yn"] = "N", ["response_code"] = (string?)d["responseCode"] ?? "0000", ["notice"] = (string?)d["notice"] ?? "",
-            ["approval_date"] = (string?)d["approvalDate"] ?? now.ToString("yyyyMMdd"), ["approval_time"] = (string?)d["approvalTime"] ?? now.ToString("HHmmss"),
-            ["state"] = "001", ["user_id"] = p.UserId, ["ip"] = Ip,
-        };
-        var saved = await Retry(() => PostForm("approval_insert", appr, ct), "approval_insert");
-        for (var i = 0; i < items.Count && saved; i++)
-        {
-            var r = (JsonObject)items[i]!["raw"]!; var q = (JsonObject)quotes[i]!["quote"]!;
-            var upd = new Dictionary<string, string?>
+            if (string.IsNullOrWhiteSpace(paid.ApprovalNo)) throw new KioskException("승인번호 확인 필요");
+            var d = paid.Detail ?? [];
+            var salesSeq = await SeqAsync("CARD", day, ct);
+            var paySeq = await SeqAsync("PA", day, ct);
+            var now = scheduleNow.Now.AddMilliseconds(Environment.TickCount64 - started);
+            appr = new Dictionary<string, string?>
             {
-                ["gubun"] = "U1", ["center_id"] = Center, ["trs_no"] = trsNo, ["floor"] = "", ["start_date"] = S(q["Start_Date"]), ["start_time"] = "",
-                ["end_date"] = S(q["End_Date"]), ["end_time"] = "", ["golfbox_no"] = "", ["use_time"] = "0", ["member_code"] = code,
-                ["sales_division"] = S(r["Sales_Division"]), ["event_code"] = S(r["Event_Code"]), ["sales_code"] = S(r["Sales_Code"]),
-                ["user_id"] = p.UserId, ["ip"] = Ip, ["golf_yn"] = "N", ["sales_seq"] = salesSeq.ToString(), ["payment_seq"] = paySeq.ToString(),
-                ["approval_amount"] = total.ToString(), ["card_no"] = appr["card_no"], ["approval_no"] = appr["approval_no"], ["card_name"] = appr["card_name"],
-                ["purchase_code"] = appr["purchase_code"], ["card_affiliate"] = appr["card_affiliate"], ["terminal_id"] = appr["terminal_id"],
-                ["response_code"] = appr["response_code"], ["notice"] = appr["notice"], ["approval_date"] = appr["approval_date"], ["approval_time"] = appr["approval_time"],
-                ["location_code"] = S(r["Location_Code"]), ["locker_no"] = S(r["Locker_No"]), ["linked_trs_no"] = S(r["Linked_Trs_No"]),
-                ["linked_trs_seq"] = S(r["Linked_Trs_Seq"]), ["new_yn"] = "N", ["locker_items"] = "",
+                ["gubun"] = "D1", ["center_id"] = Center, ["sales_date"] = day, ["sales_seq"] = salesSeq.ToString(), ["trs_no"] = trsNo,
+                ["card_no"] = (string?)d["cardNo"] ?? "", ["installment"] = installment.ToString("00"), ["approval_amount"] = total.ToString(),
+                ["deal_type"] = "1", ["process_flag"] = "I", ["approval_no"] = paid.ApprovalNo ?? "", ["card_name"] = (string?)d["cardName"] ?? "",
+                ["purchase_code"] = (string?)d["purchaseCode"] ?? "", ["card_affiliate"] = (string?)d["acquirer"] ?? "", ["terminal_id"] = (string?)d["terminalId"] ?? "",
+                ["manual_yn"] = "N", ["cancel_yn"] = "N", ["response_code"] = (string?)d["responseCode"] ?? "0000", ["notice"] = (string?)d["notice"] ?? "",
+                ["approval_date"] = (string?)d["approvalDate"] ?? now.ToString("yyyyMMdd"), ["approval_time"] = (string?)d["approvalTime"] ?? now.ToString("HHmmss"),
+                ["state"] = "001", ["user_id"] = p.UserId, ["ip"] = Ip,
             };
-            saved = await Retry(() => PostForm("Update_Save_Data", upd, ct), "Update_Save_Data");
+            await PostForm("approval_insert", appr, ct);
+            for (var i = 0; i < items.Count; i++)
+            {
+                var r = (JsonObject)items[i]!["raw"]!; var q = (JsonObject)quotes[i]!["quote"]!;
+                var upd = new Dictionary<string, string?>
+                {
+                    ["gubun"] = "U1", ["center_id"] = Center, ["trs_no"] = trsNo, ["floor"] = "", ["start_date"] = S(q["Start_Date"]), ["start_time"] = "",
+                    ["end_date"] = S(q["End_Date"]), ["end_time"] = "", ["golfbox_no"] = "", ["use_time"] = "0", ["member_code"] = code,
+                    ["sales_division"] = S(r["Sales_Division"]), ["event_code"] = S(r["Event_Code"]), ["sales_code"] = S(r["Sales_Code"]),
+                    ["user_id"] = p.UserId, ["ip"] = Ip, ["golf_yn"] = "N", ["sales_seq"] = salesSeq.ToString(), ["payment_seq"] = paySeq.ToString(),
+                    ["approval_amount"] = total.ToString(), ["card_no"] = appr["card_no"], ["approval_no"] = appr["approval_no"], ["card_name"] = appr["card_name"],
+                    ["purchase_code"] = appr["purchase_code"], ["card_affiliate"] = appr["card_affiliate"], ["terminal_id"] = appr["terminal_id"],
+                    ["response_code"] = appr["response_code"], ["notice"] = appr["notice"], ["approval_date"] = appr["approval_date"], ["approval_time"] = appr["approval_time"],
+                    ["location_code"] = S(r["Location_Code"]), ["locker_no"] = S(r["Locker_No"]), ["linked_trs_no"] = S(r["Linked_Trs_No"]),
+                    ["linked_trs_seq"] = S(r["Linked_Trs_Seq"]), ["new_yn"] = "N", ["locker_items"] = "",
+                };
+                await PostForm("Update_Save_Data", upd, ct);
+            }
         }
-        if (!saved) Log.Warn($"[통합플랫폼] 결제는 됐지만 저장을 마치지 못했어요: 거래번호 {trsNo}, 승인번호 {paid.ApprovalNo} — 안내데스크 확인 필요");
+        catch (Exception)
+        {
+            Log.Warn($"[통합플랫폼] 카드 승인 후 등록 미확인. 재결제 금지, 거래번호 {trsNo}");
+            return new JsonObject { ["receiptNo"] = trsNo, ["approvalNo"] = paid.ApprovalNo, ["amount"] = total, ["saved"] = false, ["printed"] = false };
+        }
 
         // 영수증: 기존 키오스크처럼 플랫폼의 사업장 정보(company_info)와 영수증 내용(CF_Receipt_Print)으로
         var receipt = new JsonObject
@@ -369,7 +487,7 @@ public sealed class YouthPlatform(KioskConfig.PlatformPart p)
             ["total"] = total,
             ["card"] = new JsonObject
             {
-                ["name"] = appr["card_name"], ["no"] = appr["card_no"], ["installment"] = installment, ["approvalNo"] = paid.ApprovalNo,
+                ["name"] = appr["card_name"], ["no"] = Receipt.MaskCard(appr["card_no"]), ["installment"] = installment, ["approvalNo"] = paid.ApprovalNo,
                 ["approvedAt"] = Stamp(appr["approval_date"], appr["approval_time"]), ["terminalId"] = appr["terminal_id"], ["amount"] = total,
             },
         };
@@ -391,7 +509,7 @@ public sealed class YouthPlatform(KioskConfig.PlatformPart p)
         catch (Exception ex) { Log.Error("[통합플랫폼] 사업장 정보를 받지 못해 설정 값으로 출력", ex); }
         try
         {
-            var rc = await Get("CF_Receipt_Print", new Dictionary<string, string?> { ["as_center_id"] = Center, ["as_sales_date"] = Today, ["as_trs_no"] = trsNo }, ct);
+            var rc = await Get("CF_Receipt_Print", new Dictionary<string, string?> { ["as_center_id"] = Center, ["as_sales_date"] = day, ["as_trs_no"] = trsNo }, ct);
             var rows = Rows(rc).OfType<JsonObject>().ToList();
             if (rows.Count > 0)
             {
@@ -412,9 +530,11 @@ public sealed class YouthPlatform(KioskConfig.PlatformPart p)
         }
         catch (Exception ex) { Log.Error("[통합플랫폼] 영수증 내용을 받지 못해 화면 금액으로 출력", ex); }
         if (business != null) receipt["business"] = business.DeepClone();
-        await print(receipt, business);
+        var printed = false;
+        try { printed = await print(receipt, business); }
+        catch (Exception ex) { Log.Error("[통합플랫폼] 등록 완료 후 출력 실패", ex); }
 
-        return new JsonObject { ["receiptNo"] = trsNo, ["approvalNo"] = paid.ApprovalNo, ["amount"] = total, ["saved"] = saved, ["demo"] = paid.Demo, ["receipt"] = receipt };
+        return new JsonObject { ["receiptNo"] = trsNo, ["approvalNo"] = paid.ApprovalNo, ["amount"] = total, ["saved"] = true, ["printed"] = printed, ["receipt"] = receipt };
     }
 
     /// <summary>yyyyMMdd + HHmmss → yyyy-MM-dd HH:mm:ss</summary>
@@ -422,16 +542,6 @@ public sealed class YouthPlatform(KioskConfig.PlatformPart p)
     {
         d = new string((d ?? "").Where(char.IsDigit).ToArray()); tm = new string((tm ?? "").Where(char.IsDigit).ToArray()).PadRight(6, '0');
         return d.Length == 8 ? $"{d[..4]}-{d[4..6]}-{d[6..]} {tm[..2]}:{tm[2..4]}:{tm[4..6]}" : $"{d} {tm}".Trim();
-    }
-
-    async Task<bool> Retry(Func<Task<JsonObject>> f, string what)
-    {
-        for (var i = 0; i < 3; i++)
-        {
-            try { await f(); return true; }
-            catch (Exception ex) { Log.Error($"[통합플랫폼] {what} 저장 실패 ({i + 1}/3)", ex); await Task.Delay(800); }
-        }
-        return false;
     }
 
     /// <summary>결제를 못 마치고 돌아갈 때 이 키오스크가 잡아 둔 것(찜·임시 접수)을 풂 — 기존 프로그램이 처음 화면으로 갈 때마다 부르던 것</summary>
@@ -448,6 +558,7 @@ public sealed class YouthPlatform(KioskConfig.PlatformPart p)
     /* ---- 환불 신청 ------------------------------------------------------------ */
     public async Task<JsonArray> EnrollmentsAsync(string memberCode, CancellationToken ct)
     {
+        var day = (await ServerTime(ct)).ToString("yyyyMMdd", Inv);
         var j = await Get("Member_Current_List", new Dictionary<string, string?> { ["center_id"] = Center, ["member_code"] = memberCode }, ct);
         var out_ = new JsonArray();
         foreach (var n in Rows(j))
@@ -462,7 +573,7 @@ public sealed class YouthPlatform(KioskConfig.PlatformPart p)
                 ["months"] = I(r["Month_Qty"]), ["fee"] = I(r["Receive_Amount"]),
                 ["requested"] = S(r["Refund_Request_Yn"]) == "Y",
                 // 결제 당일 취소는 안내데스크에서만 (거래번호 앞 8자리 = 결제일)
-                ["paidToday"] = trs.Length >= 8 && trs[..8] == Today,
+                ["paidToday"] = trs.Length >= 8 && trs[..8] == day,
             });
         }
         return out_;
@@ -497,16 +608,18 @@ public sealed class YouthPlatform(KioskConfig.PlatformPart p)
     public async Task<object> EnterAsync(string memberCode, string gender, string space, CancellationToken ct)
     {
         RequireWrite();
+        if (string.IsNullOrWhiteSpace(memberCode) || space is not ("01" or "02" or "03")) throw new KioskException("회원과 이용 공간을 확인해 주세요.");
+        var day = (await ServerTime(ct)).ToString("yyyyMMdd", Inv);
         var salesCode = space switch { "02" => p.SpaceRental, "03" => p.SpaceGroup, _ => p.SpaceComma };
         if (string.IsNullOrWhiteSpace(salesCode)) throw new KioskException("자유공간 상품 코드가 설정되어 있지 않아요.");
         var prod = Rows(await Get("freespace_get_product", new Dictionary<string, string?> { ["as_center_id"] = Center, ["as_sales_code"] = salesCode }, ct)).FirstOrDefault() as JsonObject
             ?? throw new KioskException("자유공간 이용 상품을 찾지 못했어요. 1층 안내데스크로 와 주세요.");
-        var trsNo = Today + (await SeqAsync("T", ct)).ToString("0000");
+        var trsNo = day + (await SeqAsync("T", day, ct)).ToString("0000");
         await PostJson("wf_day_save_insert_new_v2", new JsonObject
         {
             ["wf_day_save_insert"] = new JsonArray(new JsonObject
             {
-                ["center_id"] = Center, ["trs_no"] = trsNo, ["member_code"] = memberCode, ["sales_date"] = Today, ["sales_code"] = salesCode,
+                ["center_id"] = Center, ["trs_no"] = trsNo, ["member_code"] = memberCode, ["sales_date"] = day, ["sales_code"] = salesCode,
                 ["sales_item_name"] = S(prod["Item_Name"]), ["amount"] = "0", ["count"] = "1", ["remark"] = "", ["user_id"] = p.UserId, ["ip"] = Ip,
                 ["deduct_price"] = "0", ["supply_amount"] = "0", ["vat_amount"] = "0",
             }),
@@ -526,6 +639,7 @@ public sealed class YouthPlatform(KioskConfig.PlatformPart p)
             ["as_sex"] = sex, ["as_trs_no"] = trsNo, ["as_trs_seq"] = "1", ["as_remark"] = "", ["as_user_id"] = p.UserId, ["as_ip"] = Ip,
         }, ct)).FirstOrDefault();
         var no = S(e?["Enter_No"]);
+        if (string.IsNullOrWhiteSpace(no)) throw new KioskException("입장번호를 확인하지 못했어요. 직원에게 문의해 주세요.");
         Log.Info($"[통합플랫폼] 자유공간 입장 기록 {space} → {no}");
         return new { enterNo = no, trsNo };
     }

@@ -188,17 +188,11 @@ public static class Receipt
         return outp;
     }
 
-    /// <summary>시험·미리보기용 예시 영수증</summary>
-    public static JsonObject Sample() => new()
+    public static JsonObject Diagnostics() => new()
     {
-        ["title"] = "수강 등록 영수증", ["receiptNo"] = DateTime.Now.ToString("yyyyMMdd") + "0001",
-        ["member"] = new JsonObject { ["name"] = "김하늘", ["id"] = "00000001" },
-        ["items"] = new JsonArray(
-            new JsonObject { ["name"] = "아침06A-중급(월수금06시)", ["detail"] = "26.12.01~27.02.28", ["qty"] = "3개월", ["amount"] = 175560 },
-            new JsonObject { ["name"] = "저녁요가(화목19시)", ["detail"] = "26.12.01~27.02.28", ["qty"] = "3개월", ["amount"] = 114000 }),
-        ["discount"] = 15240, ["total"] = 289560, ["supply"] = 159600, ["vat"] = 15960, ["taxFree"] = 114000,
-        ["card"] = new JsonObject { ["name"] = "시연카드", ["no"] = "123456******1234", ["installment"] = 2, ["approvalNo"] = "45986783",
-            ["approvedAt"] = DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss"), ["terminalId"] = "DEMO", ["amount"] = 289560 },
+        ["title"] = "프린터 점검 · 결제 효력 없음",
+        ["items"] = new JsonArray(new JsonObject { ["name"] = "인쇄 상태 확인", ["amount"] = 0 }),
+        ["total"] = 0
     };
 
     /* ---- 그리기: 윈도우 프린터 · 미리보기 (고정폭 글꼴) ---------------------- */

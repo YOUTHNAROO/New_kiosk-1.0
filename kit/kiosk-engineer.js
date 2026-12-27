@@ -138,7 +138,7 @@
         ['큰 글씨 · 낮은 화면 · 고대비', `${prefs.text || 'normal'} · ${prefs.low || 'off'} · ${prefs.contrast || 'normal'}`],
         ['시각', new Date().toLocaleString('ko-KR')],
       ])),
-      card(label('메뉴 열어 보기'), help('엔지니어 설정을 닫고 그 메뉴를 바로 열어요. 시연 모드면 시연 버튼으로 끝까지 시험할 수 있어요.'),
+      card(label('메뉴 열어 보기'), help('엔지니어 설정을 닫고 그 메뉴를 바로 열어요.'),
         h('div', { class: 'kka-actions' }, k.services.map((s) => btn(`${s.label}${s.hidden ? ' (꺼짐)' : ''}`, () => { env.finish(); setTimeout(() => k.open(s.id), 50); }, 'ghost')))),
       card(label('글자판 시험'), help('아래 칸을 누르면 관리자·엔지니어 설정에서 쓰는 글자판이 떠요 (한글·영문·숫자/기호).'),
         h('input', { class: 'kka-input', type: 'text', placeholder: '여기를 눌러 글자판 시험', 'aria-label': '글자판 시험' })));

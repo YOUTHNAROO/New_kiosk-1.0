@@ -1,2 +1,5 @@
 *.cmd text eol=crlf
 *.ps1 text eol=crlf
+
+# esbuild output contains generated shader source. Review renderer/scene.js instead.
+kit/scene.bundle.js -diff linguist-generated=true

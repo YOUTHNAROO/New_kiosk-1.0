@@ -8,7 +8,7 @@ namespace MapoKiosk.StaffNotifier;
 public sealed class StaffSettings
 {
     public string ServerUrl { get; set; } = "http://localhost:5300";
-    public string DeviceKey { get; set; } = "dev-device-key-change-me";
+    public string DeviceKey { get; set; } = "";
     public string StaffName { get; set; } = "안내데스크";
     public int RepeatSoundSeconds { get; set; } = 5;
     public int StopSoundAfterSeconds { get; set; } = 60;
@@ -28,7 +28,7 @@ public sealed class StaffSettings
 
     public bool TryGetServerUri(out Uri uri)
     {
-        if (Uri.TryCreate(BaseUrl, UriKind.Absolute, out var u) && (u.Scheme == Uri.UriSchemeHttp || u.Scheme == Uri.UriSchemeHttps))
+        if (Uri.TryCreate(BaseUrl, UriKind.Absolute, out var u) && string.IsNullOrEmpty(u.UserInfo) && (u.Scheme == Uri.UriSchemeHttp && u.IsLoopback || u.Scheme == Uri.UriSchemeHttps))
         {
             uri = u;
             return true;

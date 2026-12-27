@@ -1,0 +1,175 @@
+{
+  "station": {
+    "revision": 2,
+    "floor": "1F",
+    "point": [
+      1090,
+      670
+    ],
+    "routes": [
+      {
+        "via": [
+          [
+            1090,
+            796
+          ],
+          [
+            1082,
+            833
+          ],
+          [
+            1082,
+            939
+          ]
+        ]
+      },
+      {
+        "via": [
+          [
+            1090,
+            558
+          ],
+          [
+            1090,
+            467
+          ],
+          [
+            1031,
+            467
+          ]
+        ]
+      },
+      {
+        "via": [
+          [
+            1090,
+            558
+          ],
+          [
+            1090,
+            467
+          ],
+          [
+            1090,
+            430
+          ],
+          [
+            1430,
+            430
+          ]
+        ]
+      },
+      {
+        "via": [
+          [
+            1090,
+            693
+          ],
+          [
+            1152,
+            693
+          ]
+        ]
+      }
+    ]
+  },
+  "floors": {
+    "B2": {
+      "doors": 15,
+      "exits": [
+        {
+          "door": 3,
+          "direction": 4,
+          "kind": "emergency",
+          "label": "계단 쪽"
+        }
+      ]
+    },
+    "B1": {
+      "doors": 13,
+      "exits": [
+        {
+          "door": 6,
+          "direction": 6,
+          "kind": "emergency",
+          "label": "계단 쪽"
+        },
+        {
+          "door": 11,
+          "direction": 2,
+          "kind": "emergency",
+          "label": "외부 출구"
+        },
+        {
+          "door": 12,
+          "direction": 3,
+          "kind": "emergency",
+          "label": "외부 출구"
+        }
+      ]
+    },
+    "1F": {
+      "doors": 28,
+      "exits": [
+        {
+          "door": 5,
+          "direction": 2,
+          "kind": "emergency",
+          "label": "후문"
+        },
+        {
+          "door": 1,
+          "direction": 4,
+          "kind": "emergency",
+          "label": "정문"
+        },
+        {
+          "door": 27,
+          "direction": 0,
+          "kind": "emergency",
+          "label": "외부 출구"
+        },
+        {
+          "door": 7,
+          "direction": 2,
+          "kind": "emergency",
+          "label": "계단 입구"
+        }
+      ]
+    },
+    "2F": {
+      "doors": 22,
+      "exits": [
+        {
+          "door": 14,
+          "direction": 6,
+          "kind": "emergency",
+          "label": "계단 쪽"
+        },
+        {
+          "door": 10,
+          "direction": 2,
+          "kind": "emergency",
+          "label": "외부 출구"
+        },
+        {
+          "door": 8,
+          "direction": 2,
+          "kind": "emergency",
+          "label": "외부 출구"
+        }
+      ]
+    },
+    "3F": {
+      "doors": 12,
+      "exits": [
+        {
+          "door": 5,
+          "direction": 6,
+          "kind": "emergency",
+          "label": "계단 쪽"
+        }
+      ]
+    }
+  }
+}

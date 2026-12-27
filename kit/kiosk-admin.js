@@ -3,7 +3,7 @@
    처음 화면의 센터 로고를 3초 안에 5번 → 관리자 PIN · 직원 QR → 관리자 설정 (운영에 쓰는 항목)
                                         → 엔지니어 QR(고정)       → 엔지니어 설정 (모든 항목 + 점검·업데이트·파일·로그·전원)
    eng: true 인 구역·칸은 엔지니어 설정에서만 보여요. 엔지니어 전용 도구는 kiosk-engineer.js 가 더함.
-   저장소(store)는 kiosk-runtime.js 가 넘겨줌: 윈도우 앱이면 C#, 브라우저면 localStorage.
+   저장소(store)는 kiosk-runtime.js 가 넘겨줌: 윈도우 앱에서만 사용.
    ========================================================================== */
 (function (global) {
   'use strict';
@@ -27,30 +27,30 @@
     ] },
     { id: 'menus', icon: 'grid', title: '메뉴 켜기·끄기', desc: '끈 메뉴는 처음 화면에서 빠지고 나머지 메뉴가 칸을 채워요.', menus: true },
     { id: 'server', eng: true, icon: 'gear', title: '관리 서버', desc: '광고·업데이트·환불 신청·직원 호출을 주고받는 센터 관리 서버예요.', fields: [
-      { key: 'server.url', label: '관리 서버 주소', type: 'text', placeholder: 'http://192.168.0.10:5300', help: '관리 서버를 켠 PC의 주소예요. 비우면 서버 없이 이 키오스크만 동작해요.' },
+      { key: 'server.url', label: '관리 서버 주소', type: 'text', placeholder: 'https://kiosk.example.org', help: 'HTTPS 주소를 입력하세요. 같은 PC에서는 http://127.0.0.1:5300도 쓸 수 있어요. 비우면 서버 없이 이 키오스크만 동작해요.' },
       { key: 'server.deviceKey', label: '기기 인증 키', type: 'secret', help: '관리 서버 appsettings.json의 DeviceKey와 같은 값이에요.' },
     ], test: { target: 'server', label: '서버 연결 확인' } },
     { id: 'member', eng: true, icon: 'users', title: '회원 정보 연동', desc: '휴대폰 번호나 회원증으로 회원을 찾을 때 쓰는 센터 회원관리 시스템이에요.', fields: [
-      { key: 'member.mode', label: '연동 방식', type: 'choice', options: [['demo', '시연 (예시 회원)'], ['platform', '통합플랫폼 (기존 키오스크와 같은 DB)'], ['api', '회원관리 API'], ['off', '사용 안 함']], help: '통합플랫폼: 서울시 청소년시설 통합플랫폼(짐어스) — 기존 키오스크가 쓰던 회원·수강·결제 DB예요. 회원증이 있는지·쓸 수 있는지(활성)는 회원 시스템이 확인해요. 사용 안 함이면 휴대폰 번호로 회원을 찾지 않고, 콤마는 가입·간편비밀번호 없이 방명록만 써요.' },
+      { key: 'member.mode', label: '연동 방식', type: 'choice', options: [['platform', '통합플랫폼 (기존 키오스크와 같은 DB)'], ['api', '회원관리 API'], ['off', '사용 안 함']], help: '통합플랫폼: 서울시 청소년시설 통합플랫폼(짐어스) — 기존 키오스크가 쓰던 회원·수강·결제 DB예요. 회원증이 있는지·쓸 수 있는지(활성)는 회원 시스템이 확인해요. 사용 안 함이면 휴대폰 번호로 회원을 찾지 않고, 콤마는 가입·간편비밀번호 없이 방명록만 써요.' },
       { key: 'member.apiUrl', label: 'API 주소', type: 'text', placeholder: 'https://member.example.or.kr/api', showIf: (s) => s.member.mode === 'api' },
       { key: 'member.apiKey', label: 'API 인증 키', type: 'secret', showIf: (s) => s.member.mode === 'api' },
       { key: 'member.platform.url', label: '통합플랫폼 주소', type: 'text', placeholder: 'http://platform.youth.seoul.kr', showIf: (s) => s.member.mode === 'platform', help: '기존 키오스크 Gymus.ini [SERVER] IP 값이에요 (BASE64를 푼 주소).' },
       { key: 'member.platform.basePath', label: 'API 경로', type: 'text', placeholder: '/be.asp/ty.youth', showIf: (s) => s.member.mode === 'platform' },
       { key: 'member.platform.centerId', label: '센터 ID', type: 'text', numeric: true, digits: 6, showIf: (s) => s.member.mode === 'platform', help: '시립마포청소년센터는 116이에요.' },
       { key: 'member.platform.apiKey', label: 'API 키', type: 'secret', kbd: 'en', showIf: (s) => s.member.mode === 'platform', help: '기존 키오스크 Gymus.ini [SERVER] API_KEY 값 (BASE64를 푼 글자)이에요.' },
-      { key: 'member.platform.write', label: '플랫폼에 저장 (결제·환불 신청·입장 기록)', type: 'toggle', showIf: (s) => s.member.mode === 'platform', help: '끄면 회원·강좌·공지만 읽고, 카드 결제는 숨겨요(안내데스크 결제). 업체(짐어스)와 저장 형식을 확인한 뒤 켜 주세요.' },
+      { key: 'member.platform.write', label: '플랫폼에 저장 (결제·환불 신청·입장 기록)', type: 'toggle', showIf: (s) => s.member.mode === 'platform', help: '끄면 회원·강좌·공지만 읽고, 카드 결제는 숨겨요(안내데스크 문의). 업체(짐어스)와 저장 형식을 확인한 뒤 켜 주세요.' },
       { key: 'member.platform.spaceComma', label: '자유공간 상품 코드 · 콤마', type: 'text', numeric: true, digits: 20, showIf: (s) => s.member.mode === 'platform' },
       { key: 'member.platform.spaceRental', label: '자유공간 상품 코드 · 공간대여', type: 'text', numeric: true, digits: 20, showIf: (s) => s.member.mode === 'platform' },
       { key: 'member.platform.spaceGroup', label: '자유공간 상품 코드 · 청소년활동단', type: 'text', numeric: true, digits: 20, showIf: (s) => s.member.mode === 'platform' },
     ], test: { target: 'member', label: '회원 시스템 연결 확인' } },
     { id: 'memberCard', eng: true, icon: 'idcard', title: '회원증 연동', desc: '활동단 회원증과 콤마 모바일패스를 읽는 카드 리더예요.', fields: [
-      { key: 'memberCard.mode', label: '연동 방식', type: 'choice', options: [['demo', '시연 (시연 버튼)'], ['reader', '카드 리더'], ['off', '사용 안 함']], help: '사용 안 함이면 회원 확인에서 회원증 태그가 빠지고 휴대폰 번호만 받아요.' },
+      { key: 'memberCard.mode', label: '연동 방식', type: 'choice', options: [['reader', '카드 리더'], ['off', '사용 안 함']], help: '사용 안 함이면 회원 확인에서 회원증 태그가 빠지고 휴대폰 번호만 받아요.' },
       { key: 'memberCard.input', label: '리더 종류', type: 'choice', options: [['keyboard', '키보드 입력식 USB 리더'], ['serial', '시리얼(COM) 리더'], ['app', '리더기 SDK']], showIf: (s) => s.memberCard.mode === 'reader', help: '대부분의 USB 카드 리더는 카드 번호를 키보드처럼 입력해요. 기존 키오스크의 바코드 리더는 시리얼(COM2 · 9600)이에요.' },
       { key: 'memberCard.port', label: '리더 포트', type: 'text', kbd: 'en', placeholder: 'COM2', showIf: (s) => s.memberCard.mode === 'reader' && s.memberCard.input === 'serial' },
       { key: 'memberCard.baud', label: '통신 속도 (bps)', type: 'choice', options: [[9600, '9600'], [19200, '19200'], [38400, '38400'], [57600, '57600'], [115200, '115200']], showIf: (s) => s.memberCard.mode === 'reader' && s.memberCard.input === 'serial' },
     ], test: { target: 'cardReader', label: '카드 읽기 시험' } },
     { id: 'groupDb', eng: true, icon: 'users', title: '활동단 회원 DB', desc: '활동단 회원증은 활동단 회원 DB에서 따로 확인해요. 없는 회원증·만료된 회원증이면 이유를 보여 주지 않고 \'안내데스크에 문의\' 안내만 나와요. 한 사람이 활동단 여러 곳에 소속되어 있으면 소속을 고르는 화면이 떠요.', fields: [
-      { key: 'groupDb.mode', label: '연동 방식', type: 'choice', options: [['demo', '시연 (예시 활동단)'], ['api', '활동단 회원 DB API'], ['off', '사용 안 함']], help: '사용 안 함이면 활동단 회원증도 회원 정보 연동(회원관리 시스템)에서만 찾아요.' },
+      { key: 'groupDb.mode', label: '연동 방식', type: 'choice', options: [['api', '활동단 회원 DB API'], ['off', '사용 안 함']], help: '사용 안 함이면 활동단 회원증도 회원 정보 연동(회원관리 시스템)에서만 찾아요.' },
       { key: 'groupDb.apiUrl', label: 'API 주소', type: 'text', placeholder: 'https://group.example.or.kr/api', showIf: (s) => s.groupDb.mode === 'api' },
       { key: 'groupDb.apiKey', label: 'API 인증 키', type: 'secret', showIf: (s) => s.groupDb.mode === 'api' },
     ], test: { target: 'groupDb', label: '활동단 회원 DB 연결 확인' } },
@@ -71,17 +71,16 @@
       { key: 'printer.business.tel', label: '영수증 · 전화', type: 'text', kbd: 'en', showIf: (s) => s.printer.enabled },
     ], test: { target: 'printer', label: '테스트 출력' }, custom: 'receiptPreview' },
     { id: 'card', icon: 'card', title: '카드 결제기', desc: '재수강 수강료를 받는 카드 결제기예요. 결제 대행사(VAN) 프로그램과 연결해요.', fields: [
-      { key: 'card.mode', eng: true, label: '연결 방식', type: 'choice', options: [['demo', '시연 (항상 승인)'], ['agent', '결제 에이전트'], ['off', '사용 안 함']], help: '사용 안 함이면 결제 방법에서 카드·지역화폐 카드가 사라져요.' },
+      { key: 'card.mode', eng: true, label: '연결 방식', type: 'choice', options: [['agent', '결제 에이전트'], ['off', '사용 안 함']], help: '사용 안 함이면 결제 방법에서 카드·지역화폐 카드가 사라져요.' },
       { key: 'card.agentUrl', eng: true, label: '결제 에이전트 주소', type: 'text', placeholder: 'http://127.0.0.1:8090', showIf: (s) => s.card.mode === 'agent' },
       { key: 'card.van', eng: true, label: 'VAN사', type: 'choice', showIf: (s) => s.card.mode === 'agent',
         options: [['KICC', '한국정보통신(KICC)'], ['NICE', 'NICE정보통신'], ['KIS', 'KIS정보통신'], ['KSNET', 'KSNET'], ['SMARTRO', '스마트로'], ['KOCES', '코세스(KOCES)'], ['JTNET', 'JTNet'], ['DAOU', '다우데이타'], ['ETC', '기타']] },
       { key: 'card.vanOther', eng: true, label: 'VAN사 이름', type: 'text', showIf: (s) => s.card.mode === 'agent' && s.card.van === 'ETC' },
       { key: 'card.terminalId', eng: true, label: '단말기 번호 (TID)', type: 'text', showIf: (s) => s.card.mode === 'agent' },
-      { key: 'card.allowDeskPayment', label: '안내데스크 결제 허용', type: 'toggle', help: '끄면 재수강 결제 방법에서 \'안내데스크에서 결제\'가 사라져요. 결제기도 사용 안 함이면 유료 프로그램은 키오스크에서 신청할 수 없어요.' },
     ], test: { target: 'card', label: '결제기 연결 확인' } },
     { id: 'payments', icon: 'receipt', title: '결제 내역', desc: '이 키오스크에서 받은 카드 결제예요. 잘못 결제된 건은 여기서 바로 취소해요. 결제를 취소하면 회원관리 시스템에도 바로 알려서 수강 신청이 함께 정리돼요.', custom: 'payments' },
     { id: 'parking', icon: 'car', title: '주차 등록', desc: '회원증을 대면 회원 정보에 등록된 차량의 입차 기록을 주차관제 시스템에서 찾아 무료 주차를 바로 적용해요. 입차 기록이 없으면 차량 번호 뒤 4자리로 찾아요.', fields: [
-      { key: 'parking.mode', eng: true, label: '연결 방식', type: 'choice', options: [['demo', '시연'], ['api', '주차관제 API'], ['off', '사용 안 함']] },
+      { key: 'parking.mode', eng: true, label: '연결 방식', type: 'choice', options: [['api', '주차관제 API'], ['off', '사용 안 함']] },
       { key: 'parking.apiUrl', eng: true, label: 'API 주소', type: 'text', placeholder: 'http://192.168.0.20:8080', showIf: (s) => s.parking.mode === 'api' },
       { key: 'parking.apiKey', eng: true, label: 'API 인증 키', type: 'secret', showIf: (s) => s.parking.mode === 'api' },
       { key: 'parking.memberMinutes', label: '회원 무료 주차 시간 (분)', type: 'number', digits: 4, help: '회원증으로 주차를 등록하면 입차 시각부터 이 시간만큼 무료예요. 예: 120 → 2시간' },
@@ -115,7 +114,7 @@
     const idle = Number(s.screen.idleSeconds);
     if (!(idle >= 30 && idle <= 600)) return ['basic', '처음 화면으로 돌아가는 시간은 30–600초로 정해 주세요.'];
     { const r = Number(s.screen.resultSeconds == null ? 15 : s.screen.resultSeconds); if (!(r >= 5 && r <= 60)) return ['basic', '완료 화면 시간은 5–60초로 정해 주세요.']; }
-    if (!url(s.server.url)) return ['server', '관리 서버 주소는 http:// 로 시작해야 해요.'];
+    if (!url(s.server.url)) return ['server', '관리 서버의 HTTPS 주소를 확인하세요.'];
     if (s.card.mode === 'agent' && (!s.card.agentUrl || !url(s.card.agentUrl))) return ['card', '결제 에이전트 주소를 http:// 로 적어 주세요.'];
     if (s.parking.mode === 'api' && (!s.parking.apiUrl || !url(s.parking.apiUrl))) return ['parking', '주차관제 API 주소를 http:// 로 적어 주세요.'];
     { const m = Number(s.parking.memberMinutes); if (!(m >= 10 && m <= 1440)) return ['parking', '회원 무료 주차 시간은 10–1440분으로 적어 주세요.']; }
@@ -140,7 +139,7 @@
       if ((q.options || []).length > 12) return ['survey', `${n}의 보기는 12개까지예요.`];
     }
     if (!url(s.staffCall.url)) return ['staff', '호출을 보낼 주소는 http:// 로 시작해야 해요.'];
-    if (s.screen.adminPin && !/^\d{4}$/.test(s.screen.adminPin)) return ['system', '관리자 PIN은 숫자 4자리예요.'];
+    if (s.screen.adminPin && (!/^\d{4}$/.test(s.screen.adminPin) || ['1357','0000'].includes(s.screen.adminPin))) return ['system', '0000과 1357을 제외한 숫자 4자리를 입력하세요.'];
     if (s.menus && Object.keys(s.menus).length && Object.values(s.menus).every((v) => v === false)) return ['menus', '메뉴를 하나 이상 켜 주세요.'];
     if (s.member && s.member.mode === 'api' && (!s.member.apiUrl || !url(s.member.apiUrl))) return ['member', '회원관리 API 주소를 http:// 또는 https:// 로 적어 주세요.'];
     if (s.member && s.member.mode === 'platform') {
@@ -167,7 +166,7 @@
       // 엔지니어 QR(고정) → 엔지니어 설정, 직원 QR → 관리자 설정
       const e = store.verifyEngineer ? await store.verifyEngineer(code).catch(() => null) : null;
       if (e && e.ok) { done(); page(kiosk, store, null, null, 'engineer'); return; }
-      const s = KK.staff ? await KK.staff.check(code) : null;
+      const s = KK.staff ? await KK.staff.check(code,true) : null;
       if (!s) { kiosk.toast('등록된 직원 QR·엔지니어 QR이 아니에요.'); return; }
       done(); page(kiosk, store, null, s);
     };
@@ -182,7 +181,6 @@
           h('button', { class: 'kk-btn kk-btn--primary', style: 'flex:1', onclick: () => (code ? byQr(code.trim()) : kiosk.toast('코드를 눌러 주세요.')) }, '확인'))]);
       modal.classList.add('kka-codemodal');
     };
-    const demo = ((KK.settings && KK.settings.memberCard) || {}).mode === 'demo' || !(KK.settings && KK.settings.memberCard);
     const modal = h('div', { class: 'kk-modal', role: 'dialog', 'aria-modal': 'true' });
     const scrim = h('div', { class: 'kk-scrim kka-auth' }, modal);
     KK.fill(modal, [
@@ -195,8 +193,6 @@
           if (r && r.ok) page(kiosk, store, pin); else kiosk.toast((r && r.message) || 'PIN이 맞지 않아요.');
         } catch (e) { done(); kiosk.toast(e.message); }
       } })),
-      demo ? h('div', { class: 'kk-demo', style: 'margin-top:20px' }, h('span', { class: 'kk-demo__tag' }, '시연'), h('button', { class: 'kk-btn kk-btn--ghost', onclick: () => byQr('DEMO-STAFF') }, '직원 QR'),
-        store.mode === 'browser' ? h('button', { class: 'kk-btn kk-btn--ghost', onclick: () => byQr('DEMO-ENGINEER') }, '엔지니어 QR') : null) : null,
       h('button', { class: 'kka-codelink', onclick: codeEntry }, '엔지니어 코드 직접 입력'),
       h('div', { class: 'kk-modal__actions' }, h('button', { class: 'kk-btn kk-btn--secondary', style: 'flex:1', onclick: done }, '닫기'))]);
     kiosk.layer.append(scrim);
@@ -305,7 +301,7 @@
     root.addEventListener('keydown', bump, true);
     bump();
 
-    function finish() { clearTimeout(idle); root.remove(); kiosk.home(); }
+    function finish() { store.logout(); clearTimeout(idle); root.remove(); kiosk.home(); }
     async function close() {
       if (dirty() && !(await kiosk.confirm({ title: '저장하지 않고 닫을까요?', message: '바꾼 내용이 사라져요.', okLabel: '닫기', cancelLabel: '계속 고치기' }))) return;
       finish();
@@ -521,7 +517,7 @@
             h('div', { class: 'kka-inline' },
               h('input', { class: 'kka-input', type: 'password', autocomplete: 'off', value: sq.code, placeholder: 'QR에 담긴 문구 (6자 이상)', oninput: (e) => { sq.code = e.target.value; } }),
               h('button', { class: 'kk-btn kk-btn--secondary', onclick: () => addCode(sq.code) }, '넣기'))),
-          (form.memberCard || {}).mode === 'demo' ? h('span', { class: 'kka-help' }, '시연 모드에서는 등록하지 않아도 시연용 직원 QR(DEMO-STAFF)이 직원으로 인식돼요.') : null),
+        ),
         h('span', { class: 'kka-label' }, `등록된 직원 QR ${list().length}개`),
         list().length ? list().map((x) => h('div', { class: 'kka-card kka-refund' },
           h('strong', null, x.name || '직원'),
@@ -582,12 +578,7 @@
         closePad();
         photo.pending = true; photo.result = null; render();
         try {
-          if (store.mode === 'app') photo.result = await store.test('parkingImage', form, { last4: photo.last4 });
-          else {
-            const list = (await kiosk.adapter.findVehicles(photo.last4)) || [];
-            const n = list.filter((v) => v.image).length;
-            photo.result = { ok: n > 0, vehicles: list, message: !list.length ? `입차 기록이 없어요 (뒤 4자리 ${photo.last4}).` : `시연: ${list.length}대 중 ${n}대의 입차 사진을 받았어요.` };
-          }
+          photo.result = await store.test('parkingImage', form, { last4: photo.last4 });
         } catch (e) { photo.result = { ok: false, message: e.message, vehicles: [] }; }
         photo.pending = false; render();
       };
@@ -663,7 +654,6 @@
     function readCardTest() {
       const mode = form.memberCard.mode;
       if (mode === 'off') return Promise.resolve({ ok: false, message: '회원증 연동을 사용 안 함으로 해 두었어요.' });
-      if (mode === 'demo') return Promise.resolve({ ok: true, message: '시연 모드예요. 실제 리더는 연동 방식을 카드 리더로 바꾼 뒤 시험해 주세요.' });
       return new Promise((resolve) => {
         let timer = null;
         const stop = KK.ui.listenCardReader((id) => {
@@ -713,7 +703,7 @@
               p.status === 'cancelled' && SYNC[p.memberSync] ? h('span', { class: 'kka-pill kka-pill--' + SYNC[p.memberSync][1] }, SYNC[p.memberSync][0]) : null),
             h('p', null, [fmtTime(p.approvedAt), p.memberName, p.method, p.installment > 1 ? `할부 ${p.installment}개월` : null, `승인번호 ${p.approvalNo}`,
               p.receiptNo ? `${p.platform ? '거래번호' : '접수번호'} ${p.receiptNo}` : null, p.platform && p.platformSaved === false ? '통합플랫폼 저장 안 됨 — 안내데스크 확인' : null,
-              p.cancelledAt ? `취소 ${fmtTime(p.cancelledAt)}` : null, p.memberSyncMessage && (p.memberSync === 'failed' || p.memberSync === 'manual') ? p.memberSyncMessage : null, p.demo ? '시연' : null].filter(Boolean).join(' · ')),
+              p.cancelledAt ? `취소 ${fmtTime(p.cancelledAt)}` : null, p.memberSyncMessage && (p.memberSync === 'failed' || p.memberSync === 'manual') ? p.memberSyncMessage : null].filter(Boolean).join(' · ')),
             h('div', { class: 'kka-actions', style: 'grid-column: 1 / -1' },
               p.receipt && (KK.native && KK.native.available) ? h('button', { class: 'kk-btn kk-btn--secondary', onclick: () => reprint(p) }, icon('printer'), '영수증 다시 출력') : null,
               p.status === 'approved' ? h('button', { class: 'kk-btn kk-btn--danger', onclick: () => cancel(p) }, '결제 취소')
@@ -721,7 +711,7 @@
         }) : h('div', { class: 'kka-empty' }, '아직 이 키오스크에서 받은 카드 결제가 없어요.'));
     }
 
-    /* 영수증 미리보기: 지금 입력한 프린터 설정(용지 폭·사업장 정보·아래 문구)으로 예시 영수증을 그림 (윈도우 앱) */
+    /* 영수증 미리보기: 지금 입력한 프린터 설정(용지 폭·사업장 정보·아래 문구)으로 점검용 출력물을 그림 (윈도우 앱) */
     let preview = null;
     function receiptPreviewEl() {
       if (!(KK.native && KK.native.available)) return h('div', { class: 'kka-help' }, '영수증 미리보기는 윈도우 앱에서 볼 수 있어요.');
@@ -732,7 +722,7 @@
       return h('div', { class: 'kka-card' },
         h('div', { class: 'kka-test' },
           h('button', { class: 'kk-btn kk-btn--ghost', onclick: show }, icon('printer'), preview ? '미리보기 다시 그리기' : '영수증 미리보기'),
-          h('span', { class: 'kka-result' }, '종이를 쓰지 않고 영수증 모양을 확인해요. (예시 결제)')),
+          h('span', { class: 'kka-result' }, '종이를 쓰지 않고 영수증 모양을 확인해요.')),
         preview ? h('img', { src: preview, alt: '영수증 미리보기', style: 'display:block;max-width:100%;margin:16px auto 0;border:1px solid var(--kk-line);border-radius:8px' }) : null);
     }
 
@@ -761,7 +751,7 @@
       return h('div', { class: 'kk-stack' },
         h('div', { class: 'kka-card' }, h('dl', { class: 'kka-dl' },
           row('앱 버전', info.version), row('화면 버전', info.webVersion), row('PC 이름', info.machine),
-          row('관리 서버', info.server), row('마지막 서버 연결', info.lastSync), row('기기 모드', info.demoDevices ? '시연 기기 포함' : '실제 기기'), row('로그 폴더', info.logFolder))),
+          row('관리 서버', info.server), row('마지막 서버 연결', info.lastSync), row('로그 폴더', info.logFolder))),
         h('div', { class: 'kka-actions' },
           h('button', { class: 'kk-btn kk-btn--ghost', onclick: () => store.reload() }, '화면 새로고침'),
           eng ? null : h('span', { class: 'kka-help', style: 'flex: 2 1 400px; align-self: center' }, '앱 다시 시작·종료, 기기 점검, 업데이트는 엔지니어 설정(엔지니어 QR)에서 해요.'),

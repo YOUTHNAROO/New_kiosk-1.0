@@ -44,6 +44,7 @@ public sealed class ServerClient : IDisposable
         _key = deviceKey;
         var handler = new SocketsHttpHandler
         {
+            AllowAutoRedirect = false,
             ConnectTimeout = TimeSpan.FromSeconds(10),
             UseProxy = false, // 관리 서버는 센터 안 PC라 프록시를 거치지 않아요 (프록시가 SSE를 붙잡아 두는 문제 방지)
             AutomaticDecompression = DecompressionMethods.None,

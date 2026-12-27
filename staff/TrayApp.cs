@@ -63,14 +63,13 @@ sealed class TrayApp : ApplicationContext
         // 메뉴
         var bold = new Font(_menu.Font, FontStyle.Bold);
         var miWeb = new ToolStripMenuItem("관리 웹 열기", null, (_, _) => OpenAdminWeb()) { Font = bold };
-        var miTest = new ToolStripMenuItem("테스트 알림", null, (_, _) => ShowTestCall());
         _miStatus = new ToolStripMenuItem("연결 상태: 연결하는 중…") { Enabled = false };
         var miSettings = new ToolStripMenuItem("설정 파일 열기", null, (_, _) => OpenSettingsFile());
         _miAutoStart = new ToolStripMenuItem("윈도우 시작 시 자동 실행", null, (_, _) => ToggleAutoStart());
         var miExit = new ToolStripMenuItem("종료", null, (_, _) => ConfirmExit());
         _menu.Items.AddRange(new ToolStripItem[]
         {
-            miWeb, miTest, new ToolStripSeparator(),
+            miWeb, new ToolStripSeparator(),
             _miStatus, new ToolStripSeparator(),
             miSettings, _miAutoStart, new ToolStripSeparator(),
             miExit,
@@ -267,11 +266,6 @@ sealed class TrayApp : ApplicationContext
 
     async Task<AckResult> AckAsync(StaffCall call)
     {
-        if (call.IsTest)
-        {
-            Log.Info($"테스트 알림 확인 id={call.Id} (서버로 보내지 않아요)");
-            return new AckResult(true, null);
-        }
         var client = _client;
         if (client == null) return new AckResult(false, "서버 주소 설정을 확인해 주세요");
 
@@ -281,12 +275,6 @@ sealed class TrayApp : ApplicationContext
         var r = await client.AckAsync(call.Id, _settings.StaffName);
         if (!r.Ok) _ackedHere.Remove(call.Id);
         return r;
-    }
-
-    void ShowTestCall()
-    {
-        Log.Info("테스트 알림을 띄워요");
-        OnStaffCall(StaffCall.CreateTest());
     }
 
     // ───────────────────────── 호출 창 ─────────────────────────

@@ -3,8 +3,12 @@
 $ErrorActionPreference = 'Stop'
 $here = Split-Path -Parent $MyInvocation.MyCommand.Path
 $dist = Join-Path $here 'dist'
-if (Test-Path $dist) { Remove-Item $dist -Recurse -Force }
+$settings = Join-Path $dist 'appsettings.json'
+$saved = if (Test-Path $settings) { [IO.File]::ReadAllText($settings) }
+$web = Join-Path $dist 'web'
+if (Test-Path $web) { Remove-Item $web -Recurse -Force }
 dotnet publish (Join-Path $here 'MapoKiosk.csproj') -c Release -o $dist
+if ($saved) { [IO.File]::WriteAllText($settings, $saved, (New-Object Text.UTF8Encoding($false))) }
 if ($LASTEXITCODE -ne 0) { throw "빌드 실패 ($LASTEXITCODE)" }
 Write-Host ""
 Write-Host "완료: $dist\MapoKiosk.exe"

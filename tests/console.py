@@ -1,0 +1,189 @@
+from pathlib import Path
+from playwright.sync_api import sync_playwright
+from zipfile import ZipFile,ZIP_DEFLATED
+import hashlib,tempfile,io,time,json,os
+work=Path(os.environ["KIOSK_TEST_DIR"])
+root=Path.cwd()
+def webzip():
+ buf=io.BytesIO()
+ with ZipFile(buf,'w',compression=ZIP_DEFLATED) as z:
+  z.write('kiosk.html')
+  for d in ['config','kit','assets']:
+   for f in Path(d).glob('*'):
+    if f.is_file() and not f.name.startswith('.'):z.write(f)
+ return buf.getvalue()
+secret,key,pw=(os.environ[x] for x in ["Kiosk__AdminPassword","Kiosk__DeviceKey","KIOSK_TEST_NEXT"])
+URL=os.environ['KIOSK_TEST_URL']
+assert URL.startswith('http://127.0.0.1:')
+with sync_playwright() as p:
+ b=p.chromium.launch(channel=os.getenv('BROWSER_CHANNEL'),headless=True)
+ c=b.new_context(base_url=URL,viewport={'width':1536,'height':1050})
+ page=c.new_page()
+ errors=[]
+ page.on('pageerror',lambda e: errors.append(e.message))
+ a=c.request
+ assert a.get('/api/releases').status==401
+ assert a.get('/api/exit-plan').status==401
+ assert a.post('/api/kiosk/heartbeat',data={'kioskId':'QA'}).status==401
+ response=a.post('/api/auth/login',data={'password':pw})
+ if not response.ok:
+  assert a.post('/api/auth/login',data={'password':secret}).ok
+  assert a.get('/api/releases').status==403
+  assert a.post('/api/auth/password',data={'current':secret,'next':pw}).ok
+ print('auth OK')
+ def heartbeat(k='QA-1',web='bundled',status=None):
+  r=a.post('/api/kiosk/heartbeat',headers={'X-Device-Key':key},data={'kioskId':k,'screen':'home','name':'검증 장치 '+k,'webVersion':web,'appVersion':'1.0.0','updateStatus':status,'settings':{'revision':0,'kiosk':{'id':k,'name':k,'location':'1층 로비'}}})
+  assert r.ok,r.text()
+  return r.json()
+ heartbeat();heartbeat('QA-2')
+ for invalid in [{'retakeFrom':0},{'retakeTo':32},{'limitRetake':1}]:
+  assert a.put('/api/kiosks/QA-1/settings',data={'member':{'platform':invalid}}).status==400
+ window={'limitRetake':True,'retakeFrom':26,'retakeTo':7}
+ assert a.put('/api/kiosks/QA-1/settings',data={'member':{'platform':window}}).ok
+ assert heartbeat()['settings']['member']['platform']['retakeTo']==7
+ assert a.put('/api/kiosks/QA-1/settings',data={'card':{'mode':'demo'}}).status==400
+ assert a.put('/api/kiosks/QA-1/settings',data={'wayfinding':{'revision':1,'floor':'1F','point':[0,0]}}).status==400
+ def snap(n):
+  page.wait_for_timeout(350)
+  page.screenshot(path=work/(n+'.png'),full_page=True)
+ page.goto('/#/kiosks',wait_until='domcontentloaded')
+ page.locator('button[data-fk="QA-1:settings"]').click()
+ toggle=page.get_by_text('이 기기에서 표시 기간 더 좁히기',exact=True)
+ first=page.locator('input[name="member.platform.retakeFrom"]')
+ assert first.input_value()=='26' and first.is_visible()
+ assert page.locator('input[name="comma.maxAge"]').input_value()=='24'
+ toggle.click()
+ assert not first.is_visible()
+ with page.expect_response(lambda r:r.request.method=='PUT' and r.url.endswith('/QA-1/settings'),timeout=8000) as response:
+  page.get_by_role('button',name='저장',exact=True).click()
+ assert response.value.ok
+ assert heartbeat()['settings']['member']['platform']['limitRetake'] is False
+ print('Operator console period limitation and restore to platform default OK')
+ page.goto('/#/map',wait_until='domcontentloaded')
+ page.set_default_timeout(30000)
+ page.locator('.way-plan .fg-map').wait_for()
+ def click(label): page.get_by_text(label,exact=True).first.click()
+ page.get_by_label('키오스크 선택').select_option('QA-1')
+ snap('editor')
+ assert page.locator('.fg-route').count()==4
+ assert page.locator('.fg-route animateMotion').count()==4
+ click('복도 따라 연결')
+ assert page.locator('.fg-route.selected').count()==1
+ page.locator('.way-review input').check()
+ click('출구 2');click('경유점 초기화')
+ assert page.locator('.way-review input').is_disabled()
+ assert page.locator('.fg-route.invalid animateMotion').count()==0
+ click('복도 따라 연결')
+ assert page.locator('.way-review input').is_enabled()
+ click('출구 4');click('복도 따라 연결')
+ page.locator('.way-review input').check()
+ click('기기에 적용')
+ with page.expect_response(lambda r:r.request.method=='PUT' and r.url.endswith('/settings'),timeout=10000) as response:
+  click('저장하고 적용')
+ assert response.value.ok,(response.value.status,response.value.text()[:180])
+ page.locator('dialog').wait_for(state='hidden')
+ data=heartbeat()['settings']['wayfinding']
+ assert [i for i,r in enumerate(data['routes']) if r.get('verified')]==[0,3]
+ assert data['routes'][0]['via'][-1]==[1082,939]
+ (work/'route.json').write_text(json.dumps(data))
+ second=page.evaluate('NarooMap.defaults()')
+ second['point']=[1080,700]
+ assert a.put('/api/kiosks/QA-2/settings',data={'wayfinding':second}).ok
+ click('공통 출구 편집')
+ click('출구 2')
+ page.get_by_label('출구 이름').fill('로비 출구')
+ page.get_by_label('출구 종류').select_option('exit')
+ page.get_by_label('나가는 방향').select_option('4')
+ click('출구 위치 변경')
+ page.locator('.way-door[data-door="2"]').click()
+ with page.expect_response(lambda r:r.request.method=='PUT' and r.url.endswith('/exit-plan'),timeout=10000) as res:
+  click('모든 기기에 동기화');click('전체 기기에 적용')
+ assert res.value.ok,res.value.text()[:160]
+ page.locator('dialog').wait_for(state='hidden')
+ # Confirm one receipt while a second device is still waiting to reconnect.
+ received=heartbeat()['settings']
+ ack=a.post('/api/kiosk/heartbeat',headers={'X-Device-Key':key},
+     data={'kioskId':'QA-1','name':'검증 장치 QA-1','screen':'home','settings':received})
+ assert ack.ok and not ack.json().get('settings')
+ k=next(k for k in a.get('/api/kiosks').json() if k['kioskId']=='QA-1')
+ assert not k['settingsPending']
+ page.wait_for_timeout(3700)
+ snap('common')
+ shared=a.get('/api/exit-plan').json()
+ assert shared['version']==1
+ exits=shared['floors']['1F']
+ assert exits[1]==dict(label='로비 출구',door=2,direction=4,kind='exit'),exits
+ for id,point in [('QA-1',data['point']),('QA-2',second['point']),('QA-3',data['point'])]:
+  w=heartbeat(id)['settings']['wayfinding']
+  assert w['point']==point and w['shared']==shared,w
+  if id=='QA-1':
+   assert w['routes'][0]['verified'] and w['routes'][3]['verified']
+   (work/'shared.json').write_text(json.dumps(w))
+ def sync(v,items):return a.put('/api/exit-plan',data=dict(floor='1F',version=v,exits=items))
+ assert sync(0,exits).status==409
+ assert sync(1,[exits[0]]*4).status==400
+ assert a.put('/api/kiosks/QA-1/settings',data={'wayfinding':data,'expectedExitVersion':0}).status==409
+ assert a.put('/api/kiosks/QA-1/settings',data={'wayfinding':data,'expectedExitVersion':1}).ok
+ assert heartbeat()['settings']['wayfinding']['routes'][0]['verified']
+ exits[0]['door']=0
+ assert sync(1,exits).ok
+ now=heartbeat()['settings']['wayfinding']
+ assert not now['routes'][0]['verified'] and now['routes'][3]['verified']
+ click('기기별 위치 · 경로')
+ click('현재 위치 변경')
+ page.locator('.fg-map').click(position={'x':420,'y':300})
+ assert not page.locator('.way-review input').is_checked()
+ print('shared exits, offline sync, isolated origins, conflicts, route approvals OK')
+ def release(ver,blob):
+  return a.post('/api/releases',multipart={'kind':'web','version':ver,'file':{'name':'web.zip','mimeType':'application/zip','buffer':blob}})
+ def deploy(rel,ids):
+  res=a.post('/api/releases/'+rel['id']+'/deploy',data={'kioskIds':ids})
+  assert res.ok,res.text()
+ version=str(int(time.time()))
+ valid=webzip()
+ assert release(version,b'bad').status==400
+ bad=io.BytesIO()
+ with ZipFile(bad,'w') as z:z.writestr('../test.txt','no')
+ assert release(version,bad.getvalue()).status==400
+ assert release('..',valid).status==400
+ incomplete=io.BytesIO()
+ with ZipFile(io.BytesIO(valid)) as src,ZipFile(incomplete,'w',compression=ZIP_DEFLATED) as dst:
+  for name in src.namelist():
+   if name!='config/walking.js':dst.writestr(name,src.read(name))
+ assert release(version,incomplete.getvalue()).status==400
+ r=release('1.0.'+version,valid)
+ assert r.ok,r.text()
+ v1=r.json()
+ assert release(v1['version'],valid).status==409
+ assert a.post('/api/releases/'+v1['id']+'/deploy',data={}).status==400
+ deploy(v1,None)
+ v2=release('1.1.'+version,valid).json()
+ deploy(v2,None)
+ deploy(v1,['QA-1'])
+ u=heartbeat()['updates'][0]
+ assert u['id']==v1['id'] and heartbeat('QA-2')['updates'][0]['id']==v2['id']
+ assert hashlib.sha256(a.get(u['url'],headers={'X-Device-Key':key}).body()).hexdigest()==u['sha256']==hashlib.sha256(valid).hexdigest()
+ assert heartbeat(web=v1['version'])['updates']==[]
+ assert a.post('/api/releases/'+v1['id']+'/pause',data={}).ok
+ assert heartbeat()['updates']==[]
+ deploy(v1,['QA-1'])
+ heartbeat(web=v1['version'])
+ heartbeat('QA-2',v2['version'])
+ page.goto('/#/updates',wait_until='domcontentloaded')
+ page.get_by_text('적용됨').first.wait_for()
+ page.wait_for_timeout(3700)
+ snap('updates')
+ # Verify the actual installation ZIP separately when available.
+ package=os.environ.get('KIOSK_APP_PACKAGE')
+ if package:
+  payload=Path(package).read_bytes()
+  res=a.post('/api/releases',multipart={'kind':'app','version':'1.5.1','file':{'name':'app.zip','mimeType':'application/zip','buffer':payload}},timeout=100000)
+  assert res.ok, res.text()[:200]
+  app=res.json()
+  deploy(app,['QA-2'])
+  assert not any(x['kind']=='app' for x in heartbeat()['updates'])
+  assert any(x['kind']=='app' and x['sha256']==hashlib.sha256(payload).hexdigest() for x in heartbeat('QA-2')['updates'])
+  print('Windows application ZIP and target selection OK')
+ assert not errors,errors
+ print('zip, target isolation, pause, resume, SHA256 and apply status OK')
+ b.close()

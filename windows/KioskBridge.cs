@@ -20,6 +20,8 @@ public sealed class KioskBridge(MainForm form, CoreWebView2 core, KioskSettings 
     // 엔지니어 설정: 고정 엔지니어 QR이 맞으면 60분 동안 engineer.* 명령 허용
     DateTime engineerUntil = DateTime.MinValue, engineerLocked = DateTime.MinValue;
     int engineerFails;
+    DateTime adminUntil = DateTime.MinValue, accessUntil = DateTime.MinValue;
+    void EndSession() => engineerUntil = adminUntil = accessUntil = DateTime.MinValue;
     DateTime lockedUntil = DateTime.MinValue;
 
     public async void OnMessage(object? sender, CoreWebView2WebMessageReceivedEventArgs e)
@@ -27,7 +29,7 @@ public sealed class KioskBridge(MainForm form, CoreWebView2 core, KioskSettings 
         string? id = null;
         try
         {
-            if (!Uri.TryCreate(e.Source, UriKind.Absolute, out var src) || !src.Host.Equals(app.HostName, StringComparison.OrdinalIgnoreCase))
+            if (!Uri.TryCreate(e.Source, UriKind.Absolute, out var src) || src.Scheme != "https" || !src.IsDefaultPort || !src.Host.Equals(app.HostName, StringComparison.OrdinalIgnoreCase))
                 return; // 우리 화면에서 온 메시지만
             var msg = JsonNode.Parse(e.WebMessageAsJson)?.AsObject() ?? throw new KioskException("잘못된 요청이에요.");
             id = (string?)msg["id"];
@@ -56,8 +58,38 @@ public sealed class KioskBridge(MainForm form, CoreWebView2 core, KioskSettings 
         var ct = cts.Token;
         var c = cfg.Current;
         if (cmd.StartsWith("engineer.")) return await EngineerAsync(cmd["engineer.".Length..], a, c);
+        if (cmd is "settings.save" or "refund.list" or "payment.list" or "payment.cancel" or "payment.resyncMember"
+            or "payment.reprint" or "device.test" or "device.receiptPreview" or "printers.list" or "serial.ports" or "app.restart" or "app.reload")
+        {
+            if (DateTime.Now >= adminUntil && DateTime.Now >= engineerUntil)
+                throw new KioskException("관리자 인증이 필요해요.");
+            if (DateTime.Now < adminUntil) adminUntil = DateTime.Now.AddMinutes(10);
+        }
         switch (cmd)
         {
+            case "admin.close":
+                EndSession();
+                return null;
+            case "staff.verify":
+            {
+                var code = ((string?)a["code"] ?? "").Trim();
+                if (code.Length == 0) return null;
+                var hash = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(code)));
+                var staff = c.StaffQr.Codes.FirstOrDefault(x=>x.Enabled && hash.Equals(x.Hash,StringComparison.OrdinalIgnoreCase));
+                if (staff == null) return null;
+                if ((bool?)a["admin"] == true) adminUntil=DateTime.Now.AddMinutes(10);
+                else accessUntil=DateTime.Now.AddMinutes(5);
+                return new { id = staff.Id, name = staff.Name };
+            }
+            case "access.save":
+            {
+                if (DateTime.Now >= accessUntil) throw new KioskException("직원 QR을 다시 확인해 주세요.");
+                var next = c.Clone();
+                next.Access.Blocks = a["blocks"]?.Deserialize<List<KioskConfig.AccessBlock>>(KioskConfig.Json)
+                    ?? throw new KioskException("이용 제한을 확인하세요.");
+                var result=cfg.SaveLocal(next);
+                return new { ok = true, settings = result.Masked() };
+            }
             /* ---- 앱 ---- */
             case "app.info":
                 return new
@@ -68,15 +100,17 @@ public sealed class KioskBridge(MainForm form, CoreWebView2 core, KioskSettings 
                     kioskId = c.Kiosk.Id,
                     server = server.Status,
                     lastSync = server.LastSync?.ToString("M.d HH:mm:ss"),
-                    demoDevices = c.Card.Mode == "demo" || c.Parking.Mode == "demo",
                     logFolder = Log.Folder,
                 };
             case "app.state":
-                server.Screen = (string?)a["screen"] ?? "home";
+                server.Screen = (string?)a["screen"] ?? "boot";
+                if(server.Screen == "home") accessUntil=DateTime.MinValue;
                 form.OnScreenChanged(server.Screen);
                 return null;
             case "app.verifyPin":
-                return CheckPin((string?)a["pin"]);
+                var auth = CheckPin((string?)a["pin"]);
+                if(auth.Ok) adminUntil=DateTime.Now.AddMinutes(10);
+                return auth;
             case "app.quit":
                 if (!CheckPin((string?)a["pin"]).Ok) throw new KioskException("PIN이 맞지 않아요.");
                 Log.Info("관리자 화면에서 앱 종료");
@@ -158,28 +192,6 @@ public sealed class KioskBridge(MainForm form, CoreWebView2 core, KioskSettings 
                 return new { ok = true };
 
             /* ---- 결제·영수증 ---- */
-            case "payment.approve":
-            {
-                int amount = (int?)a["amount"] ?? 0;
-                if (amount <= 0) throw new KioskException("결제 금액이 올바르지 않아요.");
-                var item = (string?)a["item"] ?? "";
-                var inst = (int?)a["installment"] ?? 0;
-                var r = await devices().Payment.ApproveAsync(amount, item, ct, inst);
-                if (r.Approved)
-                {
-                    var rec = payments.Add(r.ApprovalNo ?? "", amount, item, (string?)a["methodTitle"] ?? (string?)a["method"] ?? "카드", r.Demo, a["member"] as JsonObject, a["program"] as JsonObject);
-                    payments.Set((string?)rec["id"] ?? "", new JsonObject { ["installment"] = inst, ["cardName"] = (string?)r.Detail?["cardName"] ?? "" });
-                    server.Kick();
-                }
-                // 영수증(매출전표)에 쓸 카드 정보 — 번호는 가린 것만
-                var card = r.Approved ? new
-                {
-                    name = (string?)r.Detail?["cardName"] ?? "", no = Receipt.MaskCard((string?)r.Detail?["cardNo"]),
-                    approvedAt = (string?)r.Detail?["approvalDate"] is { Length: 8 } ad ? $"{ad[..4]}-{ad[4..6]}-{ad[6..]} {((string?)r.Detail?["approvalTime"] ?? "").PadRight(6, '0')[..2]}:{((string?)r.Detail?["approvalTime"] ?? "").PadRight(6, '0')[2..4]}:{((string?)r.Detail?["approvalTime"] ?? "").PadRight(6, '0')[4..6]}" : DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss"),
-                    terminalId = (string?)r.Detail?["terminalId"] ?? "",
-                } : null;
-                return new { approved = r.Approved, approvalNo = r.ApprovalNo, message = r.Message, demo = r.Demo, card };
-            }
             case "payment.list":
                 return payments.List();
             case "payment.cancel":
@@ -233,7 +245,7 @@ public sealed class KioskBridge(MainForm form, CoreWebView2 core, KioskSettings 
             {
                 // 엔지니어 설정 '영수증 미리보기': 지금 입력한 프린터 설정(용지 폭·사업장 정보·문구)으로 그림
                 var t = (a["settings"] as JsonObject)?.Deserialize<KioskConfig>(KioskConfig.Json) ?? c.Clone();
-                var r = a["receipt"] as JsonObject ?? Receipt.Sample();
+                var r = a["receipt"] as JsonObject ?? Receipt.Diagnostics();
                 var lines = Receipt.Build(r, t, null);
                 return new { image = Receipt.PreviewDataUrl(lines, t.Printer.PaperWidth), text = string.Join("\n", lines.Select(l => l.Text)) };
             }
@@ -257,11 +269,25 @@ public sealed class KioskBridge(MainForm form, CoreWebView2 core, KioskSettings 
             }
 
             /* ---- 회원 (회원관리 시스템 · 활동단 회원 DB) ---- */
+            case "member.sendCode":
+                return await devices().Member.SubmitAsync("/auth/send-code", a, ct);
+            case "member.verifyCode":
+                return await devices().Member.SubmitAsync("/auth/verify-code", a, ct);
+            case "member.issueCard":
+                return await devices().Member.SubmitAsync("/mobile-cards", a, ct);
+            case "rooms.list":
+            case "rooms.slots":
+            case "rooms.reserve":
+                return await devices().Group.RoomsAsync(cmd, a, ct);
             case "member.find":
             {
                 var group = (string?)a["db"] == "group";
                 var api = group ? devices().Group : devices().Member;
-                return await api.FindAsync((string?)a["phone"], (string?)a["cardId"], group, ct);
+                var cardId = (string?)a["cardId"];
+                var found = await api.FindAsync((string?)a["phone"], cardId, group, ct);
+                if (!string.IsNullOrWhiteSpace(cardId) && (string?)found?["cardType"] == "staff")
+                    accessUntil=DateTime.Now.AddMinutes(5);
+                return found;
             }
             case "member.verifyPin":
                 return await devices().Member.VerifyPinAsync((string?)a["memberId"] ?? "", (string?)a["phone"], (string?)a["pin"] ?? "", ct);
@@ -298,18 +324,18 @@ public sealed class KioskBridge(MainForm form, CoreWebView2 core, KioskSettings 
                 var inst = (int?)a["installment"] ?? 0;
                 var title = items.Count == 1 ? (string?)items[0]?["name"] ?? "수강료" : $"{(string?)items[0]?["name"]} 외 {items.Count - 1}건";
                 var d = devices();
-                var res = await d.Platform.RetakePayAsync(member, items, inst,
+                var res = await d.Platform.RetakePayAsync(member, items, inst, (int?)a["expectedTotal"] ?? -1,
                     async (amount, installment) =>
                     {
                         var r = await d.Payment.ApproveAsync(amount, title, ct, installment);
                         if (r.Approved)
                         {
-                            var rec = payments.Add(r.ApprovalNo ?? "", amount, title, (string?)a["methodTitle"] ?? "카드", r.Demo, new JsonObject { ["id"] = (string?)member["id"], ["name"] = (string?)member["name"] }, new JsonObject { ["name"] = title });
+                            var rec = payments.Add(r.ApprovalNo ?? "", amount, title, (string?)a["methodTitle"] ?? "카드", new JsonObject { ["id"] = (string?)member["id"], ["name"] = (string?)member["name"] }, new JsonObject { ["name"] = title });
                             payments.Set((string?)rec["id"] ?? "", new JsonObject { ["installment"] = installment, ["platform"] = true, ["cardName"] = (string?)r.Detail?["cardName"] ?? "" });
                         }
                         return r;
                     },
-                    async (receipt, business) => { await d.Printer.PrintAsync(receipt, business, CancellationToken.None); }, ct);
+                    (receipt, business) => d.Printer.PrintAsync(receipt, business, CancellationToken.None), ct);
                 // 결제 기록에 플랫폼 거래번호·영수증을 붙여 둠 (결제 내역·다시 출력·취소전표·관리 웹 결제 현황)
                 var approvalNo = (string?)res["approvalNo"] ?? "";
                 if (approvalNo.Length > 0)
@@ -363,9 +389,6 @@ public sealed class KioskBridge(MainForm form, CoreWebView2 core, KioskSettings 
             case "off":
                 payments.SetMemberSync(id, "off", null);
                 return "회원관리 시스템 연동이 꺼져 있어 수강 취소는 회원관리 시스템에서 직접 해 주세요.";
-            case "demo":
-                payments.SetMemberSync(id, "done", "시연");
-                return "시연: 회원관리 시스템에도 알렸어요.";
         }
         try
         {
@@ -390,7 +413,7 @@ public sealed class KioskBridge(MainForm form, CoreWebView2 core, KioskSettings 
             if (DateTime.Now < engineerLocked) return new { ok = false, message = "여러 번 틀려서 1분 동안 잠겼어요." };
             var code = ((string?)a["code"] ?? "").Trim();
             var hash = Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(code))).ToLowerInvariant();
-            var ok = code.Length > 0 && (hash == (app.EngineerQrHash ?? "").Trim().ToLowerInvariant() || (app.Dev && code == "DEMO-ENGINEER"));
+            var ok = code.Length > 0 && (hash == (app.EngineerQrHash ?? "").Trim().ToLowerInvariant());
             if (!ok)
             {
                 if (code.StartsWith("MAPO-ENG", StringComparison.OrdinalIgnoreCase)) Log.Warn("엔지니어 QR 틀림");

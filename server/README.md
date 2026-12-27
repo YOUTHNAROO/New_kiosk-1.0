@@ -33,14 +33,14 @@ dotnet run
    `server\dist` 폴더에 `MapoKiosk.Server.exe`, `wwwroot\`, `seed\`, `appsettings.json` 이 생겨요. 서버 PC에 .NET을 따로 깔지 않아도 돼요.
 2. `dist` 폴더를 통째로 서버 PC에 복사해요. (예: `C:\MapoKiosk.Server`)
 3. `appsettings.json` 의 `DeviceKey` 와 `AdminPassword` 를 바꿔요. (아래 설명 참고)
-4. `MapoKiosk.Server.exe` 를 실행해요. 창에 "키오스크·직원 알림 앱에 넣을 서버 주소 후보"가 나와요.
+4. `MapoKiosk.Server.exe` 를 실행해요.
 
 > 이미 쓰던 `dist` 에 다시 빌드해도 `data` 폴더와 `appsettings.json` 은 그대로 남아요.
 
 ## 처음 로그인과 비밀번호 변경
 
-1. 브라우저에서 `http://서버주소:5300` 을 열어요.
-2. `appsettings.json` 의 `AdminPassword` (처음 값 `change-me-now`)로 로그인해요.
+1. 브라우저에서 `http://127.0.0.1:5300` 을 열어요.
+2. `appsettings.json` 의 `AdminPassword` (최초 12자 이상)로 로그인해요.
 3. 바로 새 비밀번호를 정하는 화면이 나와요. 8자 이상으로 정해 주세요. 바꾸기 전에는 다른 메뉴를 쓸 수 없어요.
 4. 새 비밀번호는 `data\auth.json` 에 해시(PBKDF2)로만 저장돼요. 이때부터 `AdminPassword` 는 쓰이지 않아요.
 
@@ -50,7 +50,7 @@ dotnet run
 
 ## DeviceKey 바꾸기
 
-키오스크 앱과 직원 알림 앱은 `X-Device-Key` 헤더로 이 서버에 연결해요. 처음 값(`dev-device-key-change-me`)은 꼭 바꿔 주세요.
+키오스크 앱과 직원 알림 앱은 `X-Device-Key` 헤더로 이 서버에 연결해요. 24자 이상으로 정해 주세요.
 
 1. 긴 무작위 값을 만들어요. 예:
    ```powershell
@@ -63,19 +63,13 @@ dotnet run
 
 | 이름 | 뜻 |
 |---|---|
-| `Urls` | 서버 주소. 기본 `http://0.0.0.0:5300` (센터 안 모든 PC에서 접속) |
+| `Urls` | 서버 주소. 기본 `http://127.0.0.1:5300` (서버 PC에서 접속) |
 | `Kiosk:DataFolder` | 데이터 폴더. 상대 경로면 exe 폴더 기준. 기본 `data` |
 | `Kiosk:MaxUploadMB` | 한 번에 올릴 수 있는 파일 크기(MB). 기본 300 |
 
-## 방화벽 열기
+## 다른 PC 연결
 
-다른 PC와 키오스크가 접속하려면 서버 PC에서 TCP 5300 인바운드를 열어야 해요. 관리자 권한 PowerShell에서:
-
-```powershell
-New-NetFirewallRule -DisplayName "MapoKiosk Server (TCP 5300)" -Direction Inbound -Protocol TCP -LocalPort 5300 -Action Allow -Profile Domain,Private
-```
-
-센터 네트워크가 "공용(Public)"으로 잡혀 있으면 `-Profile` 에 `Public` 도 더하거나, 네트워크를 "개인(Private)"으로 바꿔 주세요.
+기본 바인딩은 서버 PC의 루프백입니다. 다른 PC에서는 센터가 관리하는 인증서가 적용된 HTTPS 주소를 사용합니다. 역방향 프록시를 사용할 경우 장시간 유지되는 SSE 연결과 업데이트 업로드 용량을 확인합니다. 관리망에서 필요한 접속만 허용합니다.
 
 ## 윈도우를 켤 때 자동 실행 (작업 스케줄러)
 
@@ -93,6 +87,10 @@ Register-ScheduledTask -TaskName 'MapoKiosk Server' -Action $action -Trigger $tr
 - 바로 시작해 보기: `Start-ScheduledTask -TaskName 'MapoKiosk Server'`
 - 멈추기: `Stop-ScheduledTask -TaskName 'MapoKiosk Server'`
 - 업데이트할 때는 먼저 멈춘 뒤 파일을 바꾸고 다시 시작해요.
+
+## 재수강 기간과 메뉴 관리
+
+**키오스크 → 설정 편집**에서 업무별 메뉴와 재수강 표시 기간을 관리합니다. 재수강은 통합플랫폼에서 받은 기간에만 표시됩니다. **이 기기에서 표시 기간 더 좁히기**를 켜면 해당 기기만 두 기간이 겹치는 날로 제한합니다. 기본값은 꺼짐입니다. [플랫폼 연결 및 오류 처리](../docs/통합플랫폼-연동.md)를 참고하세요.
 
 ## 콤마 방명록과 구글 스프레드시트
 
@@ -142,9 +140,9 @@ Register-ScheduledTask -TaskName 'MapoKiosk Server' -Action $action -Trigger $tr
 
 ## 엔지니어 포털 (`/engineer`)
 
-설치·유지보수 업체용 화면이에요. `http://서버주소:5300/engineer` 로 열어요. **관리 웹과 따로 로그인**하고, 관리 웹 로그인으로는 들어갈 수 없어요(반대도 마찬가지).
+설치·유지보수 업체용 화면이에요. `http://127.0.0.1:5300/engineer` 로 열어요. **관리 웹과 따로 로그인**하고, 관리 웹 로그인으로는 들어갈 수 없어요(반대도 마찬가지).
 
-- 처음 비밀번호는 `appsettings.json` 의 `Kiosk:EngineerPassword` (처음 값 `change-me-engineer`). 처음 로그인하면 바로 새 비밀번호(8자 이상)로 바꾸게 되고, 새 비밀번호는 `data\engineer-auth.json` 에 PBKDF2 해시로만 저장돼요. 관리 웹 비밀번호와 같은 방식이에요.
+- 처음 비밀번호는 `appsettings.json` 의 `Kiosk:EngineerPassword` (최초 12자 이상). 처음 로그인하면 바로 새 비밀번호(8자 이상)로 바꾸게 되고, 새 비밀번호는 `data\engineer-auth.json` 에 PBKDF2 해시로만 저장돼요. 관리 웹 비밀번호와 같은 방식이에요.
 - `EngineerPassword` 를 비워 두면(그리고 `engineer-auth.json` 이 없으면) 엔지니어 포털에 로그인할 수 없어요. 서버를 켤 때 경고가 나와요.
 - 비밀번호를 잊었을 때: 서버를 끄고 `data\engineer-auth.json` 을 지운 뒤 다시 켜면 `EngineerPassword` 로 로그인할 수 있어요.
 - `build.ps1` 은 이미 있는 `dist\appsettings.json` 을 그대로 두는데, `EngineerPassword` 가 없으면 처음 값으로 더해 줘요.
@@ -194,8 +192,9 @@ Register-ScheduledTask -TaskName 'MapoKiosk Server' -Action $action -Trigger $tr
 |---|---|
 | 키오스크 | 상태 카드, 명령(화면 새로고침·앱 재시작·광고 바로 받기), 설정 편집, 목록에서 삭제 |
 | 광고 | 미리보기, 순서 바꾸기, 켜기·끄기, 편집, 올리기(1080×490 권장), 삭제 |
-| 업데이트 | 화면(web)·앱(app) zip 올리기, 배포, 키오스크별 적용 상태 |
-| 결제 현황 | 기간별 키오스크 카드 결제·취소 목록, 결제·취소 합계(시연 결제는 빼고), 통합플랫폼에서 따로 취소해야 하는 건 거르기 |
+| 배치도 관리 | 공통 출구 위치와 방향 동기화, 기기별 설치 지점 및 복도 경유점 편집, 현장 확인 후 이동 경로 공개 |
+| 온라인 업데이트 | 화면(web)·앱(app) zip 올리기, 배포, 키오스크별 적용 상태 |
+| 결제 현황 | 기간별 키오스크 카드 결제·취소 목록, 결제·취소 합계, 통합플랫폼에서 따로 취소해야 하는 건 거르기 |
 | 환불 신청 | 목록, 상태로 거르기, 상태·메모 바꾸기 |
 | 콤마 방명록 | 기간별 목록(실시간), CSV 내려받기, 구글 스프레드시트 전송 상태·지금 보내기·연결 설정 |
 | 직원 호출 | 실시간 목록, 확인 처리, 소리·브라우저 알림 |
@@ -203,7 +202,6 @@ Register-ScheduledTask -TaskName 'MapoKiosk Server' -Action $action -Trigger $tr
 
 - 화면(web) zip은 `windows\pack-web.ps1` 로 만들어요. zip 맨 위에 `kiosk.html` 이 있어야 해요.
 - 앱(app) zip은 맨 위에 `MapoKiosk.exe` 가 있어야 하고 `appsettings.json` 은 넣지 않아요.
-- 브라우저 알림(Notification)은 보안 주소(https 또는 `localhost`)에서만 켜져요. 다른 PC에서 `http://서버주소:5300` 으로 열면 소리 알림만 울려요. 사무실 PC에는 직원 알림 앱을 쓰는 게 좋아요.
 
 ## API 요약
 
@@ -222,5 +220,5 @@ Register-ScheduledTask -TaskName 'MapoKiosk Server' -Action $action -Trigger $tr
 ## 문제 해결
 
 - **"포트를 다른 프로그램이 쓰고 있어요"**: 관리 서버가 이미 켜져 있는지 작업 관리자에서 확인해요.
-- **키오스크가 목록에 안 나와요**: 키오스크의 서버 주소와 DeviceKey, 서버 PC 방화벽(TCP 5300)을 확인해요. 서버 창에 "기기 인증 키가 없거나 맞지 않아요"가 보이면 DeviceKey가 다른 거예요.
+- **키오스크가 목록에 안 나와요**: 키오스크의 서버 주소와 DeviceKey, HTTPS 접속 경로을 확인해요. 서버 창에 "기기 인증 키가 없거나 맞지 않아요"가 보이면 DeviceKey가 다른 거예요.
 - **데이터 파일이 깨졌어요**: 서버가 `파일이름.broken-날짜` 로 남겨 두고 빈 목록으로 시작해요. 백업에서 되살려 주세요.

@@ -12,7 +12,7 @@ namespace MapoKiosk;
 /// 관리 서버와 30초마다 주고받기 (CONTRACT.md 3장).
 /// 상태 보고 → 설정·명령·광고·업데이트 받기 → 환불 신청 동기화.
 /// </summary>
-public sealed class ServerClient : IDisposable
+public sealed partial class ServerClient : IDisposable
 {
     readonly ConfigStore cfg;
     readonly RefundStore refunds;
@@ -20,7 +20,6 @@ public sealed class ServerClient : IDisposable
     readonly Func<Devices> devices;
     readonly System.Threading.Timer timer;
     readonly DateTime started = DateTime.Now;
-    readonly HashSet<string> failedUpdates = [];
     int running;
     string? lastError;
 
@@ -28,7 +27,7 @@ public sealed class ServerClient : IDisposable
     public static string WebDir => Path.Combine(KioskSettings.DataDir, "web");
     public static string AppVersion => Application.ProductVersion.Split('+')[0];
 
-    public string Screen { get; set; } = "home";
+    public volatile string Screen = "boot";
     public DateTime? LastSync { get; private set; }
     public string Status { get; private set; } = "연결 안 함";
     public string MediaHost { get; }
@@ -61,7 +60,9 @@ public sealed class ServerClient : IDisposable
             if (File.Exists(f))
             {
                 var j = JsonNode.Parse(File.ReadAllText(f));
-                var folder = Path.Combine(WebDir, (string?)j?["folder"] ?? "");
+                var folderId = (string?)j?["folder"] ?? "";
+                if (!Guid.TryParseExact(folderId,"N",out _)) return ("bundled",null);
+                var folder = Path.Combine(WebDir, folderId);
                 if (File.Exists(Path.Combine(folder, "kiosk.html"))) return ((string?)j?["version"] ?? "bundled", folder);
             }
         }
@@ -90,6 +91,7 @@ public sealed class ServerClient : IDisposable
     Task<HttpResponseMessage> Send(HttpMethod m, string path, object? body)
     {
         var c = cfg.Current;
+        if(!Trusted(c.Server.Url)) throw new KioskException("관리 서버 HTTPS 주소를 확인하세요.");
         var req = new HttpRequestMessage(m, c.Server.Url.TrimEnd('/') + path);
         req.Headers.Add("X-Device-Key", c.Server.DeviceKey ?? "");
         if (body != null) req.Content = JsonContent.Create(body);
@@ -99,7 +101,7 @@ public sealed class ServerClient : IDisposable
     /// <summary>관리자 화면의 '서버 연결 확인' — 저장 전 값으로 시험</summary>
     public static async Task<TestResult> TestAsync(KioskConfig c)
     {
-        if (string.IsNullOrWhiteSpace(c.Server.Url)) return new TestResult(false, "관리 서버 주소가 비어 있어요.");
+        if(!Trusted(c.Server.Url)) return new TestResult(false, "관리 서버 HTTPS 주소를 확인하세요.");
         try
         {
             using var req = new HttpRequestMessage(HttpMethod.Get, c.Server.Url.TrimEnd('/') + "/api/kiosk/ads?kioskId=" + Uri.EscapeDataString(c.Kiosk.Id));
@@ -122,11 +124,12 @@ public sealed class ServerClient : IDisposable
             var c = cfg.Current;
             if (string.IsNullOrWhiteSpace(c.Server.Url)) { Status = "연결 안 함 (서버 주소 없음)"; return; }
 
+            if(!Trusted(c.Server.Url)) throw new KioskException("관리 서버 HTTPS 주소를 확인하세요.");
             var body = new
             {
                 kioskId = c.Kiosk.Id, name = c.Kiosk.Name, location = c.Kiosk.Location,
                 appVersion = AppVersion, webVersion = CurrentWeb().Version,
-                screen = Screen, uptimeSec = (int)(DateTime.Now - started).TotalSeconds,
+                screen = Screen, updateStatus = report, uptimeSec = (int)(DateTime.Now - started).TotalSeconds,
                 devices = devices().Status(c),
                 settings = c.Masked(),
             };
@@ -140,7 +143,7 @@ public sealed class ServerClient : IDisposable
             res.EnsureSuccessStatusCode();
             var j = await res.Content.ReadFromJsonAsync<JsonObject>() ?? [];
 
-            if (j["settings"] is JsonObject s)
+            if (Screen == "home" && j["settings"] is JsonObject s)
             {
                 var incoming = s.Deserialize<KioskConfig>(KioskConfig.Json);
                 if (incoming != null) cfg.ApplyFromServer(incoming);
@@ -154,7 +157,8 @@ public sealed class ServerClient : IDisposable
                 else Command?.Invoke(type);
             }
             var adsVersion = (string?)j["adsVersion"];
-            if (adsVersion != null && adsVersion != CachedAdsVersion()) await SyncAdsAsync();
+            if (adsVersion != null && adsVersion != CachedAdsVersion())
+                try { await SyncAdsAsync(); } catch (Exception ex) { Log.Error("광고 동기화 실패",ex); }
             foreach (var u in (j["updates"] as JsonArray ?? []).OfType<JsonObject>()) await ApplyUpdateAsync(u);
 
             await refunds.SyncAsync(Send, c.Kiosk.Id);
@@ -230,7 +234,14 @@ public sealed class ServerClient : IDisposable
     }
 
     /* ---- 엔지니어 설정 ------------------------------------------------- */
-    string Abs(string url) => url.StartsWith("http", StringComparison.OrdinalIgnoreCase) ? url : cfg.Current.Server.Url.TrimEnd('/') + url;
+    string Abs(string url)
+    {
+        var origin = new Uri(cfg.Current.Server.Url);
+        var file = new Uri(origin,url);
+        if(!Trusted(origin.ToString()) || file.GetLeftPart(UriPartial.Authority)!=origin.GetLeftPart(UriPartial.Authority))
+            throw new KioskException("관리 서버 외부 파일은 받을 수 없습니다.");
+        return file.ToString();
+    }
     void NeedServer() { if (string.IsNullOrWhiteSpace(cfg.Current.Server.Url)) throw new KioskException("관리 서버 주소가 비어 있어요. 엔지니어 설정 > 관리 서버에서 먼저 적어 주세요."); }
     static void Check(HttpResponseMessage res)
     {
@@ -246,7 +257,7 @@ public sealed class ServerClient : IDisposable
         catch (Exception ex) { throw new KioskException($"관리 서버에 연결하지 못했어요: {Http.Short(ex)}"); }
     }
     /// <summary>파일을 dest 로 내려받고 sha256 확인 (받는 동안은 .part)</summary>
-    public async Task DownloadToFileAsync(string url, string dest, string? sha256, CancellationToken ct)
+    public async Task DownloadToFileAsync(string url, string dest, string? sha256, CancellationToken ct, long maxBytes = long.MaxValue)
     {
         NeedServer();
         using var req = new HttpRequestMessage(HttpMethod.Get, Abs(url));
@@ -262,26 +273,11 @@ public sealed class ServerClient : IDisposable
         {
             var buf = new byte[81920];
             int n;
-            while ((n = await src.ReadAsync(buf, ct)) > 0) { await file.WriteAsync(buf.AsMemory(0, n), ct); hash.AppendData(buf, 0, n); }
+            while ((n = await src.ReadAsync(buf, ct)) > 0) { if (file.Length+n>maxBytes) throw new InvalidDataException("파일 용량 초과"); await file.WriteAsync(buf.AsMemory(0, n), ct); hash.AppendData(buf, 0, n); }
             got = Convert.ToHexString(hash.GetHashAndReset());
         }
         if (!string.IsNullOrEmpty(sha256) && !got.Equals(sha256, StringComparison.OrdinalIgnoreCase)) { File.Delete(part); throw new KioskException("내려받은 파일이 서버의 파일과 달라요 (sha256). 다시 받아 주세요."); }
         File.Move(part, dest, overwrite: true);
-    }
-    async Task<byte[]> GetBytesAsync(string url)
-    {
-        using var cts = new CancellationTokenSource(TimeSpan.FromMinutes(15));
-        using var req = new HttpRequestMessage(HttpMethod.Get, Abs(url));
-        req.Headers.Add("X-Device-Key", cfg.Current.Server.DeviceKey ?? "");
-        using var res = await Http.Big.SendAsync(req, cts.Token);
-        Check(res);
-        return await res.Content.ReadAsByteArrayAsync(cts.Token);
-    }
-    /// <summary>엔지니어가 고른 배포 버전 설치 (같은 버전 다시 설치·예전 버전으로 되돌리기 포함)</summary>
-    public async Task<string> InstallReleaseAsync(JsonObject u)
-    {
-        failedUpdates.Remove((string?)u["id"] ?? "");
-        return await ApplyUpdateAsync(u, force: true);
     }
     /// <summary>서버에서 받은 화면을 쓰지 않고 앱에 들어 있던 화면으로</summary>
     public void UseBundledWeb(string bundledRoot)
@@ -290,78 +286,6 @@ public sealed class ServerClient : IDisposable
         if (File.Exists(cur)) File.Delete(cur);
         Log.Info("[엔지니어] 기본 화면으로 되돌림");
         WebUpdated?.Invoke(bundledRoot);
-    }
-
-    /* ---- 업데이트 ----------------------------------------------------- */
-    async Task<string> ApplyUpdateAsync(JsonObject u, bool force = false)
-    {
-        var id = (string?)u["id"] ?? "";
-        var kind = (string?)u["kind"] ?? "";
-        var version = (string?)u["version"] ?? "";
-        if (!force)
-        {
-            if (failedUpdates.Contains(id)) return "";
-            if (kind == "web" && version == CurrentWeb().Version) return "";
-            if (kind == "app" && version == AppVersion) return "";
-        }
-        try
-        {
-            Log.Info($"[업데이트] {kind} {version} 내려받는 중{(force ? " (엔지니어 설치)" : "")}");
-            var bytes = await GetBytesAsync((string?)u["url"] ?? $"/api/kiosk/releases/{id}/download");
-            var sha = (string?)u["sha256"];
-            if (!string.IsNullOrEmpty(sha) && !Convert.ToHexString(SHA256.HashData(bytes)).Equals(sha, StringComparison.OrdinalIgnoreCase))
-                throw new InvalidDataException("파일 해시가 맞지 않아요");
-
-            var safe = Regex.Replace(version, "[^A-Za-z0-9._-]", "_");
-            if (kind == "web")
-            {
-                var folder = Path.Combine(WebDir, safe);
-                if (Directory.Exists(folder)) Directory.Delete(folder, true);
-                using (var zip = new ZipArchive(new MemoryStream(bytes))) zip.ExtractToDirectory(folder);
-                if (!File.Exists(Path.Combine(folder, "kiosk.html"))) throw new InvalidDataException("zip에 kiosk.html이 없어요");
-                File.WriteAllText(Path.Combine(WebDir, "current.json"), new JsonObject { ["version"] = version, ["folder"] = safe }.ToJsonString());
-                Log.Info($"[업데이트] 화면 {version} 준비됨");
-                WebUpdated?.Invoke(folder);
-                return $"화면 {version}을(를) 받았어요. 엔지니어 설정을 닫고 처음 화면으로 돌아가면 적용돼요.";
-            }
-            else if (kind == "app")
-            {
-                var folder = Path.Combine(KioskSettings.DataDir, "update", safe);
-                if (Directory.Exists(folder)) Directory.Delete(folder, true);
-                using (var zip = new ZipArchive(new MemoryStream(bytes))) zip.ExtractToDirectory(folder);
-                if (!File.Exists(Path.Combine(folder, "MapoKiosk.exe"))) throw new InvalidDataException("zip에 MapoKiosk.exe가 없어요");
-                StartUpdater(folder, version);
-                if (force) _ = Task.Delay(1500).ContinueWith(_ => Command?.Invoke("exit-for-update")); // 화면에 답을 먼저 보냄
-                else Command?.Invoke("exit-for-update");
-                return $"앱 {version}을(를) 받았어요. 곧 앱이 꺼졌다가 새 버전으로 다시 켜져요.";
-            }
-            throw new InvalidDataException($"알 수 없는 종류예요: {kind}");
-        }
-        catch (Exception ex)
-        {
-            failedUpdates.Add(id); // 같은 업데이트를 30초마다 다시 시도하지 않음 (앱을 다시 켜면 재시도)
-            Log.Error($"[업데이트] {kind} {version} 실패", ex);
-            if (force) throw new KioskException(ex is KioskException ? ex.Message : $"설치하지 못했어요: {ex.Message}");
-            return "";
-        }
-    }
-
-    /// <summary>앱이 끝나기를 기다렸다가 새 파일을 설치 폴더에 복사하고 다시 실행하는 배치 파일</summary>
-    static void StartUpdater(string src, string version)
-    {
-        var install = AppContext.BaseDirectory.TrimEnd('\\');
-        var exe = Environment.ProcessPath!;
-        var args = string.Join(" ", Environment.GetCommandLineArgs().Skip(1).Where(a => a != "--restarted").Select(a => $"\"{a}\""));
-        var log = Path.Combine(Log.Folder, "update.log");
-        var bat = Path.Combine(KioskSettings.DataDir, "update", "apply-update.cmd");
-        File.WriteAllText(bat,
-            "@echo off\r\nchcp 65001 >nul\r\n" +
-            $":wait\r\ntasklist /FI \"PID eq {Environment.ProcessId}\" | find \"{Environment.ProcessId}\" >nul && (timeout /t 1 /nobreak >nul & goto wait)\r\n" +
-            $"echo %date% %time% 앱 업데이트 {version} >> \"{log}\"\r\n" +
-            $"robocopy \"{src}\" \"{install}\" /E /XF appsettings.json /R:3 /W:2 >> \"{log}\"\r\n" +
-            $"start \"\" \"{exe}\" {args}\r\n", new System.Text.UTF8Encoding(false));
-        Process.Start(new ProcessStartInfo("cmd.exe", $"/c \"{bat}\"") { CreateNoWindow = true, UseShellExecute = false, WindowStyle = ProcessWindowStyle.Hidden });
-        Log.Info($"[업데이트] 앱 {version} 설치를 위해 종료합니다");
     }
 
     public void Dispose() => timer.Dispose();

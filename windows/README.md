@@ -51,7 +51,7 @@ dotnet run -- --dev
 | 엔지니어 QR (고정) · 엔지니어 코드 직접 입력 | **엔지니어 설정** — 모든 항목 + 점검·업데이트·파일·로그·전원 (15분) |
 
 - PIN을 5번 틀리면 1분, 엔지니어 QR을 5번 틀리면 1분 잠겨요. 엔지니어 인증은 앱에서 60분 동안 유지돼요(명령을 쓸 때마다 다시 60분).
-- **엔지니어 QR은 고정**이에요. 인쇄용 QR과 코드: 프로젝트의 `엔지니어/엔지니어-QR.html`. 앱에는 코드 대신 SHA-256 값만 있고(`appsettings.json`의 `EngineerQrHash`), 바꾸려면 새 코드의 SHA-256 값을 넣어요. `--dev`로 켰을 때만 시연 코드 `DEMO-ENGINEER`도 돼요.
+- 엔지니어 입장이 필요하면 별도 발급한 비공개 코드의 SHA-256을 소문자 16진수로 변환해 EngineerQrHash에 넣습니다. 비워 두면 엔지니어 인증은 꺼집니다.
 - 모든 글자 입력칸은 **화면 아래 글자판**(한글·ABC·123·기호, 줄바꿈)으로, 숫자칸은 **숫자 키패드**로 입력해요. 윈도우 터치 키보드는 쓰지 않아요.
 
 **관리자 설정 (운영)**
@@ -95,7 +95,7 @@ dotnet run -- --dev
 
 | 항목 | 기본값 | 설명 |
 |---|---|---|
-| `AdminPin` | 시연용 값 | **처음 실행할 때만** 쓰는 관리자 PIN(숫자 4자리). 설치 직후 관리자 화면 > 보안·정보에서 바꾸세요 |
+| `AdminPin` | 빈 값 | **처음 실행할 때만** 쓰는 관리자 PIN(숫자 4자리). 설치 직후 관리자 화면 > 보안·정보에서 바꾸세요 |
 | `Kiosk` | `true` | 테두리 없는 전체 화면, Alt+F4로 닫히지 않음 |
 | `TopMost` | `true` | 다른 창보다 항상 위 |
 | `HideCursor` | `false` | 터치 전용이면 `true` |
@@ -104,13 +104,13 @@ dotnet run -- --dev
 | `WebRoot` | `null` | 화면 폴더를 다른 곳에 둘 때 경로 |
 | `DevTools` | `false` | 개발자 도구 허용 (점검용) |
 | `StartPage` | `kiosk.html` | web 폴더에서 처음 여는 페이지 |
-| `EngineerQrHash` | 고정 엔지니어 QR의 SHA-256 | 엔지니어 설정에 들어가는 고정 QR. 바꾸려면 새 코드의 SHA-256(소문자 hex) |
+| `EngineerQrHash` | 빈 값 | 엔지니어 설정에 들어가는 고정 QR. 바꾸려면 새 코드의 SHA-256(소문자 hex) |
 
 `Kiosk`·`TopMost`·`HideCursor`·`KeepScreenOn`·`DevTools`·`DailyReloadHour`·`StartPage` 는 **엔지니어 설정 > 앱 동작**에서도 바꿀 수 있어요(저장하고 앱 다시 시작).
 
 ## 5. 관리 서버와 함께 쓰기
 
-관리 서버(`../server`)를 센터 PC 한 대에서 켜고, 키오스크 관리자 화면 > 관리 서버에 주소(예: `http://192.168.0.10:5300`)와 기기 인증 키를 넣으면 30초마다 다음을 주고받아요.
+키오스크 appsettings.json에서 ServerUrl에 HTTPS 주소(같은 PC는 http://127.0.0.1:5300), DeviceKey에 관리 서버와 같은 24자 이상의 키를 설정하면 30초마다 다음을 주고받아요.
 
 - **상태 보고**: 온라인 여부, 현재 화면, 앱·화면 버전, 프린터·결제기·주차 상태 → 관리 웹 대시보드
 - **설정**: 관리 웹에서 바꾼 설정 받기
@@ -171,7 +171,15 @@ dotnet run -- --dev
 
 **회원증 리더**: 키보드 입력식 USB 리더는 그대로 꽂으면 돼요 (카드 번호를 빠르게 입력하고 Enter를 치는 방식, 6자리 이상). SDK가 필요한 리더는 업체 SDK로 카드를 읽은 뒤 화면에 `card.read` 알림(`{ cardId }`)을 보내도록 `KioskBridge.PushEvent`를 부르면 됩니다.
 
-**휴대폰 본인 확인 (모바일카드 발급)**: 지금은 시연용이라 인증번호를 문자 대신 화면에 보여 줍니다. 운영하려면 문자 발송 업체와 연결해 화면 어댑터의 `sendAuthCode({ phone })` → `{ requestId, expiresIn }`, `verifyAuthCode({ requestId, code })` → `{ ok, message }` 를 실제 발송·확인으로 바꿔야 합니다 (보통 관리 서버에서 문자 업체 API를 부르도록 만듭니다).
+**모바일카드 발급**은 회원관리 API와 실제 문자 발송 시스템을 연결해야 합니다. 회원관리 API는 X-Api-Key를 확인하고 발급 대상과 인증 정보를 서버에서 대조합니다.
+
+| POST | 요청 필드 | 필요한 응답 |
+|---|---|---|
+| /auth/send-code | phone, memberId | ok, requestId, expiresIn |
+| /auth/verify-code | requestId, code | ok, verificationToken |
+| /mobile-cards | memberId, channel, verificationToken | ok와 QR 방식의 경우 HTTPS url, validMin |
+
+활동실 목록, 시간표와 예약은 groupDb.apiUrl을 기준으로 GET /rooms, GET /rooms/{id}/availability?date=YYYY-MM-DD, POST /reservations로 요청합니다. 응답 필드는 kit/kiosk-runtime.js를 참고합니다. 실제 연동사의 URL과 인증 방식, 응답 검증이 필요합니다.
 
 **주차관제 API** (`ApiParking`). 헤더 `X-Api-Key`.
 
@@ -196,15 +204,15 @@ dotnet run -- --dev
 |---|---|
 | 로그인 | `POST login/p` `{ api_key, user_mac, user_ip }` → `ResultData[0].Token` (이후 `Authorization: Bearer` — 로그에 없어 업체 확인 필요) |
 | 회원 확인 | 카드 `membercard_info` → `member_info` · 휴대폰 `member_search_phone`(콤마는 `freespace_member_search_phone`, 여러 명이면 이름 고르기) → `member_info` · 회원번호 `member_info` |
-| 재수강 | `repayment_member_valid_list` → (개월 수) `repayment_recalc` → `trs_no`(T) → `Insert_Save_Data_Multi` → 카드 승인 → `trs_no`(CARD·PA) → `approval_insert` → `Update_Save_Data`(강좌마다) → `CF_Receipt_Print`(영수증). 결제가 안 되면 `jjim_cancel`·`kiosk_member_cancel` |
+| 재수강 | `repayment_member_valid_list` → (개월 수) `repayment_recalc` → 기간·휴관·서버 시각 재확인 → `trs_no`(T) → `Insert_Save_Data_Multi` → 카드 승인 → `trs_no`(CARD·PA) → `approval_insert` → `Update_Save_Data`(강좌마다) → `CF_Receipt_Print`(영수증). 결제가 안 되면 `jjim_cancel`·`kiosk_member_cancel` |
 | 환불 신청 | `Member_Current_List` · `Refund_Reason_List` · `common_code_list?as_common_code=H26`(은행) → `refund_request_save_data` |
 | 자유공간 입장 | `freespace_get_product` → `trs_no` → `wf_day_save_insert_new_v2`(0원) → `Update_Save_Data`(U1) → `wf_freespace_enter_insert` → `Enter_No` |
-| 처음 화면 | 1분마다 `search_notice`(공지) · `center_holiday_check`(휴관일) · `repayment_term`(재등록 기간) · `system_setting` |
+| 처음 화면 | 공지 `search_notice`는 30초마다 확인합니다. `repayment_term`·`center_holiday_check`·`date_time`은 3분마다 또는 날짜 변경 시 갱신하고 결제 직전에 다시 확인합니다. `system_setting`은 연결 후 조회합니다. |
 
-- **플랫폼에 저장**(`write`)을 끄면 읽기만 해요(회원·강좌·금액·공지). 카드 결제는 숨기고 안내데스크 결제만 보여 줘요. 저장 요청의 형식(폼 전송, 상수 `D1`·`U1`·`001` 등)은 기존 실행 파일과 로그에서 확인한 것이라, **운영 DB에 켜기 전에 업체(짐어스)와 확인**해 주세요. `postJson: true`로 바꾸면 폼 대신 JSON으로 보내요.
+- **플랫폼에 저장**(`write`)을 끄면 읽기만 해요(회원·강좌·금액·공지). 재수강은 안내데스크로 연결해요. 저장 요청의 형식(폼 전송, 상수 `D1`·`U1`·`001` 등)은 기존 실행 파일과 로그에서 확인한 것이라, **운영 DB에 켜기 전에 업체(짐어스)와 확인**해 주세요. `postJson: true`로 바꾸면 폼 대신 JSON으로 보내요.
 - 엔지니어 설정의 **회원 시스템 연결 확인**은 로그인과 읽기(`center/name`·`system_setting`)만 해요.
 - 금액은 화면이 보낸 값을 쓰지 않고 결제 직전에 `repayment_recalc`로 다시 계산한 금액으로 결제해요.
-- 결제는 됐는데 플랫폼 저장이 3번 모두 실패하면 결과에 `saved: false`가 오고 앱 로그에 거래번호·승인번호가 남아요(안내데스크에서 맞춤).
+- 승인 후 거래 일련번호 발급이나 등록 확정에 실패하면 저장 미확인으로 표시합니다. 다시 결제하기 전에 거래번호로 승인과 등록 상태를 확인하세요. [1.5.1 연동 및 검수](../docs/통합플랫폼-연동.md)
 - 플랫폼이 `member_info` 응답에 SQL 문을 함께 보내는데, 앱은 그 값을 버려요. 주소는 `http`(암호화 안 됨)라 센터 내부망에서만 쓰는 것을 권해요.
 
 ### 7-4. 시리얼(COM) 기기 — 기존 키오스크와 같은 연결
@@ -230,4 +238,4 @@ dotnet run -- --dev
 
 ## 9. 글꼴
 
-인터넷이 연결되어 있으면 Noto Sans KR, 끊겨 있으면 맑은 고딕을 씁니다. 인터넷 없이도 같은 글꼴로 보이게 하려면 글꼴 파일을 `assets`에 넣고 `kit/tokens.css`에 `@font-face`를 추가하세요.
+외부 웹폰트를 호출하지 않습니다. 설치 PC의 Noto Sans KR 또는 맑은 고딕을 사용합니다.

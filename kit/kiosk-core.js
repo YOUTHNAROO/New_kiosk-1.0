@@ -127,6 +127,7 @@
     /* ---- 홈 ---- */
     home() {
       this._leave();
+      delete this.root.dataset.service;
       this.state = { screen: 'home' };
       const o = this.opts, b = o.brand || {}, hm = o.home || {};
       // 꺼진 메뉴(hidden)는 빼고 그리고, 마지막 줄이 비면 마지막 타일을 늘려 칸을 채움
@@ -179,15 +180,17 @@
       return el;
     }
     /** 공지사항·휴관일 바꾸기 — 처음 화면이면 다시 그림 */
-    setNotices(list, holiday) {
-      const next = { list: (list || []).slice(0, 10), holiday: !!holiday };
+    setNotices(list, holiday, retakeState) {
+      const ads = this._retakeAdState();
+      if (ads !== this._adState && this.opts.ads?.some(ad => ad.action === 'retake')) this.setAds(this.opts.ads);
+      const next = { retakeState, list: (list || []).slice(0, 10), holiday: !!holiday };
       if (JSON.stringify(next) === JSON.stringify(this._notices || {})) return;
       this._notices = next;
       if (this.state.screen === 'home') this.home();
     }
     _tile(s) {
-      const badge = val(s.badge, this); // 함수면 홈을 그릴 때마다 계산 (예: 접수 기간에만 표시)
-      return h('button', { class: 'kk-tile' + (s.wide ? ' kk-tile--wide' : ''), '--tile-hue': s.color || null, 'data-service': s.id, onclick: () => this.open(s.id) },
+      const badge = s.atDesk ? '안내데스크' : val(s.badge, this); // 함수면 홈을 그릴 때마다 계산 (예: 접수 기간에만 표시)
+      return h('button', { class: 'kk-tile' + (s.wide ? ' kk-tile--wide' : ''), '--tile-hue': s.color || null, 'data-service': s.id, 'data-desk': String(!!s.atDesk), onclick: () => this.open(s.id) },
         badge ? h('span', { class: 'kk-tile__badge' }, badge) : null,
         h('span', { class: 'kk-tile__icon', 'aria-hidden': 'true', html: KK.icons[s.icon] || s.icon || '' }),
         h('span', { class: 'kk-tile__text' },
@@ -201,6 +204,13 @@
         contrast: { icon: 'contrast', label: '고대비', pref: 'contrast', on: 'high' },
         staff: { icon: 'bell', label: '직원 호출', action: (k) => k.callStaff() },
       };
+      const settings = KK.settings;
+      if (!KK.native?.available || !settings.staffCall.enabled || !(settings.staffCall.url || (settings.server.url && settings.serverConfigured === true))) {
+        defs.staff = { icon: 'pin', label: '안내데스크', action: (k) => {
+          if (k.state.screen !== 'home' || k.services.find((s) => s.id === 'facility')?.hidden) return k.toast('1층 정문 옆 안내데스크에 문의해 주세요.');
+          k.open('facility', { destination: '안내데스크' });
+        } };
+      }
       const items = this.opts.utilities || ['text', 'low', 'contrast', 'staff'];
       return h('div', { class: 'kk-util' }, items.map((it) => {
         const d = typeof it === 'string' ? defs[it] : it;
@@ -212,10 +222,23 @@
     }
 
     /* ---- 광고 회전: 한 번 만들면 화면이 바뀌어도 끊기지 않고 계속 돎 ---- */
+    _retakeAdState() {
+      const s = this.services.find(service => service.id === 'retake');
+      if (!s || s.hidden) return 'hidden';
+      const period = s.checkOpen?.();
+      return period?.visible ? period.startDay + '-' + period.endDay : 'hidden';
+    }
     _buildAd() {
       clearTimeout(this._adTimer);
       if (this.adEl) this.adEl.querySelectorAll('video').forEach((v) => v.pause());
-      const ads = this.opts.ads || [];
+      // 기존 기본 배너 이미지에 인쇄된 날짜와 실제 플랫폼 일정이 다르면 제외한다.
+      this._adState = this._retakeAdState();
+      const ads = (this.opts.ads || []).filter(ad => {
+        if (ad.action !== 'retake') return true;
+        if (this._adState === 'hidden') return false;
+        const fixed = ad.src === 'assets/ad-enroll.jpg' || /재접수 매월 20/.test(ad.alt || '');
+        return !fixed || this._adState === '20-25';
+      });
       const wrap = h('section', { class: 'kk-ad', 'aria-label': this.opts.adLabel });
       if (!ads.length) return wrap;
       const slides = ads.map((ad, i) => {
@@ -259,8 +282,19 @@
     open(id, initial) {
       const svc = this.services.find((s) => s.id === id);
       if (!svc) { console.warn('[KioskKit] 알 수 없는 서비스:', id); return; }
+      if (svc.hidden || this._busyNext) return;
+      if (svc.atDesk) {
+        const guide = this.services.find((s) => s.id === 'facility' && !s.hidden);
+        if (!guide) return this.toast('1층 안내데스크에서 도와드려요.');
+        this.confirm({ title: svc.label, message: '지금은 1층 안내데스크에서 도와드려요.', okLabel: '위치 보기', cancelLabel: '닫기' })
+          .then(ok => { if (ok) this.open('facility', { destination: '안내데스크' }); });
+        return;
+      }
+      const status = svc.checkOpen?.();
+      if (status && !status.open) return this.toast(status.message);
       this._leave();
       const ctx = { service: svc, data: Object.assign({}, initial), member: null, adapter: this.adapter, kiosk: this, startedAt: new Date() };
+      this.root.dataset.service = id;
       this.state = { screen: 'flow', service: svc, ctx, index: -1, history: [] };
       this.emit('open', { service: id });
       this._goto(this._nextIndex(-1));
@@ -284,6 +318,7 @@
       try {
         for (const fn of this._beforeNext) { if ((await fn()) === false) return; }
         if (step.onNext) await this.busy(Promise.resolve().then(() => step.onNext(ctx, this.adapter, this)), val(step.busyLabel, ctx) || '처리하는 중');
+        if (ctx !== this.state.ctx || index !== this.state.index) return;
         this.emit('step', { service: service.id, step: step.id || step.type, data: ctx.data });
         this._goto(this._nextIndex(index));
       } catch (e) {
@@ -292,12 +327,14 @@
       } finally { this._busyNext = false; }
     }
     back() {
+      if (this._busyNext || this._inFlight) return;
       const hist = this.state.history || [];
       if (!hist.length) return this.home();
       this.state.index = hist.pop();
       this._render();
     }
     async cancel() {
+      if (this._busyNext || this._inFlight) return;
       if (this.state.screen === 'flow' && (this.state.history || []).length) {
         const ok = await this.confirm({ title: '처음 화면으로 갈까요?', message: '지금까지 입력한 내용은 저장되지 않아요.', okLabel: '처음으로', cancelLabel: '계속하기' });
         if (!ok) return;
@@ -407,7 +444,8 @@
     async busy(promise, label = '확인하는 중') {
       const scrim = h('div', { class: 'kk-scrim' }, h('div', { class: 'kk-loading', role: 'status' }, h('div', { class: 'kk-spinner' }), label));
       const t = setTimeout(() => this.layer.append(scrim), 150);
-      try { return await promise; } finally { clearTimeout(t); scrim.remove(); }
+      this._inFlight = (this._inFlight || 0) + 1;
+      try { return await promise; } finally { this._inFlight--; clearTimeout(t); scrim.remove(); }
     }
     async callStaff() {
       const ok = await this.confirm({ title: '직원을 부를까요?', message: '안내데스크 직원이 키오스크 앞으로 와서 도와드려요.', okLabel: '직원 호출', cancelLabel: '취소' });
@@ -432,6 +470,7 @@
       };
       paint();
       this._idleTick = setInterval(() => {
+        if (this._inFlight) return;
         left -= 1;
         if (left === this.opts.warnSeconds) this._showWarn();
         paint();
@@ -456,7 +495,7 @@
     }
     _tickClock() {
       if (!this._clockTime) return;
-      const d = new Date();
+      const d = KK.centerTime?.() || new Date();
       this._clockDate.textContent = `${d.getMonth() + 1}/${d.getDate()} (${'일월화수목금토'[d.getDay()]})`;
       this._clockTime.textContent = `${pad2(d.getHours())}:${pad2(d.getMinutes())}`;
     }

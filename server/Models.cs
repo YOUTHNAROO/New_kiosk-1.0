@@ -6,12 +6,14 @@ namespace MapoKiosk.Server;
 
 public sealed class KiosksData
 {
+    public JsonObject? ExitPlan { get; set; }
     public int NextCommandId { get; set; } = 1;
     public List<KioskRecord> Items { get; set; } = [];
 }
 
 public sealed class KioskRecord
 {
+    public JsonObject? UpdateStatus { get; set; }
     public string KioskId { get; set; } = "";
     public string Name { get; set; } = "";
     public string Location { get; set; } = "";
@@ -42,7 +44,7 @@ public sealed class KioskCommand
 public sealed record KioskSummary(
     string KioskId, string Name, string Location, string AppVersion, string WebVersion, string Screen,
     long UptimeSec, DateTimeOffset? LastSeen, bool Online, JsonObject? Devices, JsonObject? Settings,
-    bool SettingsPending);
+    bool SettingsPending, JsonObject? UpdateStatus);
 
 public sealed record CommandOut(string Id, string Type);
 
@@ -158,8 +160,11 @@ public sealed class ReleasesData
     public List<Release> Items { get; set; } = [];
 }
 
+public sealed record Rollout(long Seq, DateTimeOffset At, List<string>? Targets);
 public sealed class Release
 {
+    public List<Rollout> Rollouts { get; set; } = [];
+    public bool Paused { get; set; }
     public string Id { get; set; } = "";
     /// <summary>web | app</summary>
     public string Kind { get; set; } = "";
@@ -179,12 +184,13 @@ public sealed class Release
     public Release Copy()
     {
         var c = (Release)MemberwiseClone();
+        c.Rollouts = [.. Rollouts];
         c.Targets = Targets is null ? null : [.. Targets];
         return c;
     }
 }
 
-public sealed record UpdateInfo(string Id, string Kind, string Version, string Url, string Sha256);
+public sealed record UpdateInfo(string Id, string Kind, string Version, string Url, string Sha256, long Generation);
 
 // ---- 콤마 방명록 (data\guestbook.json) ----------------------------------------
 

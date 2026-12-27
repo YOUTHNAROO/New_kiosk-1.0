@@ -33,7 +33,7 @@ public sealed class GuestbookStore
             e["createdAt"] ??= DateTimeOffset.Now.ToString("o");
             e["synced"] = false;
             items.Add(e);
-            Save();
+            try { Save(); } catch { items.Remove(e); throw; }
         }
         Log.Info($"[콤마 방명록] {(string?)e["localId"]} 저장");
     }
@@ -78,6 +78,6 @@ public sealed class GuestbookStore
             File.WriteAllText(tmp, JsonSerializer.Serialize(items, new JsonSerializerOptions { WriteIndented = true }));
             File.Move(tmp, FilePath, overwrite: true);
         }
-        catch (Exception ex) { Log.Error("guestbook.json 저장 실패", ex); }
+        catch (Exception ex) { Log.Error("guestbook.json 저장 실패", ex); throw new KioskException("저장하지 못했어요. 1층 안내데스크에 문의해 주세요."); }
     }
 }

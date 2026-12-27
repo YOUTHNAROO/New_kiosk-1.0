@@ -25,7 +25,7 @@ public static partial class KioskLogic
     public static KioskSummary Summary(KioskRecord k, DateTimeOffset now) => new(
         k.KioskId, k.Name, k.Location, k.AppVersion, k.WebVersion, k.Screen, k.UptimeSec, k.LastSeen,
         IsOnline(k, now), k.Devices?.DeepClone() as JsonObject, MaskedCopy(k.Settings),
-        k.Settings is not null && Revision(k.Settings) > k.ReportedRevision);
+        k.Settings is not null && Revision(k.Settings) > k.ReportedRevision, k.UpdateStatus?.DeepClone() as JsonObject);
 
     static string Key(string[] path) => string.Join('.', path);
 
@@ -81,16 +81,31 @@ public static partial class KioskLogic
 
     public static string? ValidateAdminSettings(JsonObject b)
     {
+        if (b["wayfinding"] != null)
+        {
+            var map = b["wayfinding"] as JsonObject;
+            int exits = J.Str(map?["floor"]) switch { "B2" or "3F" => 1, "B1" or "2F" => 3, "1F" => 4, _ => 0 };
+            // 원본은 1920 × 1080 도면 기준. 벽 교차 여부는 공용 도면 모듈에서 별도 검사한다.
+            const int left=0, top=0, width=1920, height=1080;
+            bool Point(JsonNode? p) => p is JsonArray { Count: 2 } pair &&
+                pair[0] is JsonValue a && a.TryGetValue<int>(out var x) && x>=left && x<=left+width &&
+                pair[1] is JsonValue b && b.TryGetValue<int>(out var y) && y>=top && y<=top+height;
+            if (exits == 0 || J.Long(map?["revision"]) != 2 || !Point(map?["point"]) ||
+                map?["routes"] is not JsonArray routes || routes.Count != exits ||
+                routes.Any(r => r is not JsonObject obj || obj["via"] is not JsonArray via || via.Count>40 ||
+                    !via.All(Point) || (obj["verified"] is {} flag && flag.GetValueKind() is not (JsonValueKind.True or JsonValueKind.False))))
+                return "설치 층과 비상구별 경유점을 확인해 주세요.";
+        }
         var pin = J.Str(J.At(b, "screen", "adminPin"));
-        if (!string.IsNullOrEmpty(pin) && !PinRegex().IsMatch(pin)) return "관리자 PIN은 숫자 4자리로 입력해 주세요.";
-        if (J.At(b, "screen", "idleSeconds") is { } idle && J.Long(idle) is not (>= 10 and <= 3600))
-            return "무입력 복귀 시간은 10–3600초 사이로 입력해 주세요.";
+        if (!string.IsNullOrEmpty(pin) && (!PinRegex().IsMatch(pin) || pin is "0000" or "1357")) return "관리자 PIN은 숫자 4자리로 입력해 주세요.";
+        if (J.At(b, "screen", "idleSeconds") is { } idle && J.Long(idle) is not (>= 30 and <= 600))
+            return "무입력 복귀 시간은 30–600초 사이로 입력해 주세요.";
         if (J.At(b, "printer", "paperWidth") is { } pw && J.Long(pw) is not (58 or 80))
             return "용지 폭은 58 또는 80(mm)이어야 해요.";
-        if (J.At(b, "card", "mode") is { } cm && J.Str(cm) is not ("demo" or "agent" or "off"))
-            return "카드 결제기 연결 방식은 demo, agent, off 중 하나여야 해요.";
-        if (J.At(b, "parking", "mode") is { } pm && J.Str(pm) is not ("demo" or "api" or "off"))
-            return "주차 연동 방식은 demo, api, off 중 하나여야 해요.";
+        if (J.At(b, "card", "mode") is { } cm && J.Str(cm) is not ("agent" or "off"))
+            return "카드 결제기 연결 방식은 agent, off 중 하나여야 해요.";
+        if (J.At(b, "parking", "mode") is { } pm && J.Str(pm) is not ("api" or "off"))
+            return "주차 연동 방식은 api, off 중 하나여야 해요.";
         foreach (var key in new[] { "program", "event", "visit" })
             if (J.At(b, "parking", "freeMinutes", key) is { } fm && J.Long(fm) is not (>= 0 and <= 1440))
                 return "무료 시간은 0–1440분 사이로 입력해 주세요.";
@@ -98,8 +113,8 @@ public static partial class KioskLogic
             foreach (var (_, v) in menus)
                 if (v is not JsonValue mv || mv.GetValueKind() is not (JsonValueKind.True or JsonValueKind.False))
                     return "메뉴 켜기/끄기 값은 true 또는 false여야 해요.";
-        if (J.At(b, "member", "mode") is { } mm && J.Str(mm) is not ("demo" or "api" or "platform" or "off"))
-            return "회원 정보 연동 방식은 demo, api, platform, off 중 하나여야 해요.";
+        if (J.At(b, "member", "mode") is { } mm && J.Str(mm) is not ("api" or "platform" or "off"))
+            return "회원 정보 연동 방식은 api, platform, off 중 하나여야 해요.";
         if (J.At(b, "member", "mode") is { } pmm && J.Str(pmm) == "platform")
         {
             if (J.Str(J.At(b, "member", "platform", "url")) is not { Length: > 0 } pu || !(pu.StartsWith("http://") || pu.StartsWith("https://")))
@@ -107,6 +122,12 @@ public static partial class KioskLogic
             if (!System.Text.RegularExpressions.Regex.IsMatch(J.Str(J.At(b, "member", "platform", "centerId")) ?? "", @"^\d{1,6}$"))
                 return "센터 ID는 숫자로 입력해 주세요 (마포 116).";
         }
+        foreach (var key in new[] { "retakeFrom", "retakeTo" })
+            if (J.At(b, "member", "platform", key) is { } day &&
+                (day.GetValueKind() != JsonValueKind.Number || J.Long(day) is not (>= 1 and <= 31)))
+                return "재수강 표시일은 1–31일 사이로 입력해 주세요.";
+        if (J.At(b, "member", "platform", "limitRetake") is { } limit && limit.GetValueKind() is not (JsonValueKind.True or JsonValueKind.False))
+            return "재수강 표시 기간 제한 여부를 확인해 주세요.";
         foreach (var sk in new[] { "spaceComma", "spaceRental", "spaceGroup" })
             if (J.Str(J.At(b, "member", "platform", sk)) is { Length: > 0 } sc && !System.Text.RegularExpressions.Regex.IsMatch(sc, @"^\d{1,20}$"))
                 return "자유공간 상품 코드는 숫자로 입력해 주세요.";
@@ -123,15 +144,15 @@ public static partial class KioskLogic
             return "자르기 전에 올릴 줄 수는 0–20이에요.";
         foreach (var bk in new[] { "name", "number", "ceo", "address", "tel" })
             if ((J.Str(J.At(b, "printer", "business", bk)) ?? "").Length > 100) return "영수증 사업장 정보는 100자까지 입력해 주세요.";
-        if (J.At(b, "memberCard", "mode") is { } cmode && J.Str(cmode) is not ("demo" or "reader" or "off"))
-            return "회원증 연동 방식은 demo, reader, off 중 하나여야 해요.";
+        if (J.At(b, "memberCard", "mode") is { } cmode && J.Str(cmode) is not ("reader" or "off"))
+            return "회원증 연동 방식은 reader, off 중 하나여야 해요.";
         if (J.At(b, "memberCard", "input") is { } cin && J.Str(cin) is not ("keyboard" or "serial" or "app"))
             return "회원증 입력 방식은 keyboard, serial, app 중 하나여야 해요.";
         // 빈 값은 예전 설정(자유 입력)과 맞추려고 허용
         if (J.At(b, "card", "van") is { } van && J.Str(van) is { Length: > 0 } vs && !VanCodes.Contains(vs))
             return "VAN사는 KICC, NICE, KIS, KSNET, SMARTRO, KOCES, JTNET, DAOU, ETC 중 하나여야 해요.";
-        if (J.At(b, "groupDb", "mode") is { } gm && J.Str(gm) is not ("demo" or "api" or "off"))
-            return "활동단 회원 DB 연동 방식은 demo, api, off 중 하나여야 해요.";
+        if (J.At(b, "groupDb", "mode") is { } gm && J.Str(gm) is not ("api" or "off"))
+            return "활동단 회원 DB 연동 방식은 api, off 중 하나여야 해요.";
         if (J.At(b, "guardian", "enabled") is { } ge && !IsBool(ge))
             return "보호자 연락처 사용 값은 true 또는 false여야 해요.";
         if (J.At(b, "guardian", "underAge") is { } ga && J.Long(ga) is not (>= 1 and <= 24))
@@ -446,49 +467,23 @@ public static class ReleaseLogic
         {
             var r = LatestFor(all, kioskId, kind);
             var current = kind == "web" ? webVersion : appVersion;
-            if (r is not null && !string.Equals(r.Version, current ?? "", StringComparison.Ordinal))
-                list.Add(new UpdateInfo(r.Id, r.Kind, r.Version, r.Url, r.Sha256));
+            if (r is { Paused: false } && !string.Equals(r.Version, current ?? "", StringComparison.Ordinal))
+                list.Add(new UpdateInfo(r.Id, r.Kind, r.Version, r.Url, r.Sha256, Generation(r, kioskId)));
         }
         return list;
     }
 
-    public static Release? LatestFor(IEnumerable<Release> all, string kioskId, string kind) =>
-        all.Where(r => r.Kind == kind && r.Deployed && (r.Targets is null || r.Targets.Contains(kioskId, StringComparer.OrdinalIgnoreCase)))
-            .OrderByDescending(r => r.DeployedAt)
-            .ThenByDescending(r => r.CreatedAt)
-            .ThenByDescending(r => Seq(r.Id))
-            .FirstOrDefault();
+    // 이전에 전체 배포한 버전을 한 기기에만 다시 배포해도 다른 기기의 순서는 그대로 둔다.
+    static long Generation(Release r, string id) => r.Rollouts.Count == 0
+        ? r.Deployed && (r.Targets == null || r.Targets.Contains(id,StringComparer.OrdinalIgnoreCase)) ? 0 : -1
+        : r.Rollouts.Where(x => x.Targets == null || x.Targets.Contains(id,StringComparer.OrdinalIgnoreCase))
+            .Select(x => x.Seq).DefaultIfEmpty(-1).Max();
 
-    /// <summary>zip 구성 검사. 문제가 있으면 사람이 읽을 문장.</summary>
-    public static string? ValidateZip(string path, string kind)
-    {
-        try
-        {
-            using var zip = ZipFile.OpenRead(path);
-            var names = zip.Entries.Select(e => e.FullName.Replace('\\', '/')).ToList();
-            if (names.Count == 0) return "zip 파일이 비어 있어요.";
-            foreach (var n in names)
-            {
-                if (n.StartsWith('/') || n.Contains(':') || n.Split('/').Any(seg => seg == ".."))
-                    return $"zip 안에 쓸 수 없는 경로가 있어요: {n}";
-            }
-            var required = kind == "web" ? "kiosk.html" : "MapoKiosk.exe";
-            if (!names.Any(n => n.Equals(required, StringComparison.OrdinalIgnoreCase)))
-            {
-                var nested = names.FirstOrDefault(n => n.EndsWith("/" + required, StringComparison.OrdinalIgnoreCase));
-                return nested is not null
-                    ? $"zip 맨 위에 {required} 파일이 있어야 해요. 지금은 '{nested}' 위치에 있어요. 폴더째 묶지 말고 폴더 안의 파일들을 골라서 묶어 주세요."
-                    : $"zip 맨 위에 {required} 파일이 없어요. {(kind == "web" ? "화면(web)" : "앱(app)")} 묶음이 맞는지 확인해 주세요.";
-            }
-            if (kind == "app" && names.Any(n => n.Equals("appsettings.json", StringComparison.OrdinalIgnoreCase)))
-                return "앱 zip에는 appsettings.json을 넣지 않아요. 키오스크마다 설정이 달라서 덮어쓰면 안 돼요. 빼고 다시 묶어 주세요.";
-            return null;
-        }
-        catch (InvalidDataException)
-        {
-            return "zip 파일을 열 수 없어요. 파일이 손상되었거나 zip 형식이 아니에요.";
-        }
-    }
+    public static Release? LatestFor(IEnumerable<Release> all, string kioskId, string kind) =>
+        all.Where(r => r.Kind == kind && r.Deployed && Generation(r,kioskId) >= 0)
+            .OrderByDescending(r => Generation(r,kioskId))
+            .ThenByDescending(r => r.DeployedAt).ThenByDescending(r => r.CreatedAt)
+            .ThenByDescending(r => Seq(r.Id)).FirstOrDefault();
 }
 
 /// <summary>이미지 파일 머리에서 가로·세로 픽셀 읽기 (PNG, JPEG, GIF, WebP)</summary>

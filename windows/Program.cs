@@ -10,7 +10,12 @@ internal static class Program
     [STAThread]
     static void Main(string[] args)
     {
-        startArgs = args.Where(a => a != "--restarted").ToArray();
+        if(args.Length == 2 && args[0] == "--apply-release" && int.TryParse(args[1],out int pid))
+        {
+            ServerClient.ReplaceApp(pid);
+            return;
+        }
+        startArgs = args.Where(a => a != "--restarted" && a != "--updated").ToArray();
 
         // 한 대에 한 개만 실행. 재시작 중이면 이전 프로세스가 끝날 때까지 잠깐 기다림
         using var mutex = new Mutex(true, MutexName, out bool first);

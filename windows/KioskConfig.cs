@@ -10,6 +10,7 @@ namespace MapoKiosk;
    -------------------------------------------------------------------------- */
 public sealed class KioskConfig
 {
+    public System.Text.Json.Nodes.JsonObject? Wayfinding { get; set; }
     public long Revision { get; set; }
     public KioskPart Kiosk { get; set; } = new();
     public ServerPart Server { get; set; } = new();
@@ -28,10 +29,10 @@ public sealed class KioskConfig
     public StaffQrPart StaffQr { get; set; } = new();
     public AccessPart Access { get; set; } = new();
 
-    /// <summary>회원 정보 연동: demo · api(우리 규격 회원관리 API) · platform(서울시 청소년시설 통합플랫폼 — 기존 짐어스 키오스크와 같은 DB) · off</summary>
+    /// <summary>회원 정보 연동: api(우리 규격 회원관리 API) · platform(서울시 청소년시설 통합플랫폼 — 기존 짐어스 키오스크와 같은 DB) · off</summary>
     public sealed class MemberPart
     {
-        public string Mode { get; set; } = "demo";
+        public string Mode { get; set; } = "off";
         public string ApiUrl { get; set; } = "";
         public string ApiKey { get; set; } = "";
         public PlatformPart Platform { get; set; } = new();
@@ -52,16 +53,19 @@ public sealed class KioskConfig
         /// <summary>저장 요청을 JSON 으로 (기본: 폼 전송)</summary>
         public bool PostJson { get; set; }
         public int TokenMinutes { get; set; } = 30;
+        public bool LimitRetake { get; set; }
+        public int RetakeFrom { get; set; } = 1;
+        public int RetakeTo { get; set; } = 31;
         /// <summary>자유공간 이용 상품 코드 (기존: 콤마 90000000878 · 공간대여 90000000879 · 청소년활동단 90000000880)</summary>
         public string SpaceComma { get; set; } = "90000000878";
         public string SpaceRental { get; set; } = "90000000879";
         public string SpaceGroup { get; set; } = "90000000880";
     }
-    /// <summary>회원증(회원카드·활동단 회원증·모바일 회원증 QR) 연동: demo · reader · off
+    /// <summary>회원증(회원카드·활동단 회원증·모바일 회원증 QR) 연동: reader · off
     /// 리더 종류 keyboard(키보드 입력식 USB) · serial(COM 포트 — 기존 짐어스 키오스크는 COM2 · 9600bps) · app(SDK)</summary>
-    public sealed class MemberCardPart { public string Mode { get; set; } = "demo"; public string Input { get; set; } = "keyboard"; public string Port { get; set; } = "COM2"; public int Baud { get; set; } = 9600; }
-    /// <summary>활동단 회원 DB (활동단 회원증 확인): demo · api · off</summary>
-    public sealed class GroupDbPart { public string Mode { get; set; } = "demo"; public string ApiUrl { get; set; } = ""; public string ApiKey { get; set; } = ""; }
+    public sealed class MemberCardPart { public string Mode { get; set; } = "off"; public string Input { get; set; } = "keyboard"; public string Port { get; set; } = "COM2"; public int Baud { get; set; } = 9600; }
+    /// <summary>활동단 회원 DB (활동단 회원증 확인): api · off</summary>
+    public sealed class GroupDbPart { public string Mode { get; set; } = "off"; public string ApiUrl { get; set; } = ""; public string ApiKey { get; set; } = ""; }
     /// <summary>콤마 회원가입: 만 UnderAge 세 미만이면 보호자 연락처를 받음</summary>
     public sealed class GuardianPart { public bool Enabled { get; set; } = true; public int UnderAge { get; set; } = 15; }
     /// <summary>직원 QR: QR 내용은 저장하지 않고 SHA-256 값(소문자 hex)만</summary>
@@ -121,7 +125,7 @@ public sealed class KioskConfig
 
     public sealed class KioskPart { public string Id { get; set; } = "KIOSK-01"; public string Name { get; set; } = "1층 로비 키오스크"; public string Location { get; set; } = "1층 로비"; }
     public sealed class ServerPart { public string Url { get; set; } = ""; public string DeviceKey { get; set; } = ""; }
-    public sealed class ScreenPart { public int IdleSeconds { get; set; } = 90; public string AdminPin { get; set; } = ""; }
+    public sealed class ScreenPart { public int IdleSeconds { get; set; } = 90; public int ResultSeconds { get; set; } = 15; public string AdminPin { get; set; } = ""; }
     /// <summary>영수증 프린터. Connection: driver(윈도우 프린터) · serial(COM 포트로 ESC/POS — 기존 짐어스 키오스크는 COM1 · 115200bps)</summary>
     public sealed class PrinterPart
     {
@@ -149,18 +153,17 @@ public sealed class KioskConfig
     }
     public sealed class CardPart
     {
-        public string Mode { get; set; } = "demo";
+        public string Mode { get; set; } = "off";
         public string AgentUrl { get; set; } = "http://127.0.0.1:8090";
         /// <summary>KICC · NICE · KIS · KSNET · SMARTRO · KOCES · JTNET · DAOU · ETC</summary>
         public string Van { get; set; } = "KICC";
         public string VanOther { get; set; } = "";
         public string TerminalId { get; set; } = "";
         /// <summary>false면 재수강 결제 방법에서 '안내데스크에서 결제'를 숨김</summary>
-        public bool AllowDeskPayment { get; set; } = true;
     }
     public sealed class ParkingPart
     {
-        public string Mode { get; set; } = "demo";
+        public string Mode { get; set; } = "off";
         public string ApiUrl { get; set; } = "";
         public string ApiKey { get; set; } = "";
         /// <summary>회원증으로 등록할 때 무료 시간 (분)</summary>
@@ -183,10 +186,18 @@ public sealed class KioskConfig
 
     public KioskConfig Clone() => JsonSerializer.Deserialize<KioskConfig>(JsonSerializer.Serialize(this, Json), Json)!;
 
+    // 화면에는 키 대신 설정 유무만 전달한다. 수신 설정의 값은 신뢰하지 않고 매번 계산한다.
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public bool? ServerConfigured { get; private set; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public bool? PlatformConfigured { get; private set; }
+
     /// <summary>비밀값(기기 인증 키·관리자 PIN·주차 API 키)을 빈 문자열로 바꾼 사본 — 화면·서버로 보낼 때</summary>
     public KioskConfig Masked()
     {
         var c = Clone();
+        c.ServerConfigured = ServerClient.Trusted(Server.Url) && Server.DeviceKey?.Trim().Length >= 24;
+        c.PlatformConfigured = !string.IsNullOrWhiteSpace(Member.Platform?.ApiKey);
         c.Server.DeviceKey = ""; c.Screen.AdminPin = ""; c.Parking.ApiKey = ""; c.Member.ApiKey = ""; c.GroupDb.ApiKey = ""; if (c.Member.Platform != null) c.Member.Platform.ApiKey = "";
         return c;
     }
@@ -218,7 +229,13 @@ public sealed class KioskConfig
         if (!Regex.IsMatch(Kiosk.Id ?? "", "^[A-Za-z0-9-]{2,32}$")) return "키오스크 ID는 영문·숫자·-로 2–32자예요.";
         if (string.IsNullOrWhiteSpace(Kiosk.Location)) return "설치 위치를 적어 주세요.";
         if (Screen.IdleSeconds is < 30 or > 600) return "처음 화면으로 돌아가는 시간은 30–600초로 정해 주세요.";
-        if (!string.IsNullOrEmpty(Screen.AdminPin) && !Regex.IsMatch(Screen.AdminPin, @"^\d{4}$")) return "관리자 PIN은 숫자 4자리예요.";
+        if (!string.IsNullOrEmpty(Screen.AdminPin) && (Screen.AdminPin is "0000" or "1357" || !Regex.IsMatch(Screen.AdminPin, @"^[0-9]{4}$"))) return "관리자 PIN은 0000과 1357을 제외한 숫자 4자리예요.";
+        if (Screen.ResultSeconds is < 5 or > 60) return "완료 화면은 5~60초로 설정해 주세요.";
+        if (Card.Mode is not ("agent" or "off") || Parking.Mode is not ("api" or "off") ||
+            GroupDb.Mode is not ("api" or "off") || MemberCard.Mode is not ("reader" or "off"))
+            return "지원하지 않는 기기 연동 방식이에요.";
+        if (!string.IsNullOrWhiteSpace(Server.Url) && !ServerClient.Trusted(Server.Url))
+            return "관리 서버는 HTTPS 주소를 사용해 주세요. 같은 PC에서만 HTTP를 쓸 수 있어요.";
         if (!Url(Server.Url) || !Url(StaffCall.Url)) return "주소는 http:// 로 시작해야 해요.";
         if (Card.Mode == "agent" && (string.IsNullOrWhiteSpace(Card.AgentUrl) || !Url(Card.AgentUrl))) return "결제 에이전트 주소를 http:// 로 적어 주세요.";
         if (Parking.Mode == "api" && (string.IsNullOrWhiteSpace(Parking.ApiUrl) || !Url(Parking.ApiUrl))) return "주차관제 API 주소를 http:// 로 적어 주세요.";
@@ -232,7 +249,7 @@ public sealed class KioskConfig
         if (MemberCard.Input is not ("keyboard" or "serial" or "app")) return "회원증 리더 종류가 올바르지 않아요.";
         if (MemberCard.Input == "serial" && !Regex.IsMatch(MemberCard.Port ?? "", @"^COM\d{1,3}$")) return "회원증 리더 포트는 COM2처럼 적어 주세요.";
         if (Member.Mode == "api" && (string.IsNullOrWhiteSpace(Member.ApiUrl) || !Url(Member.ApiUrl))) return "회원관리 API 주소를 http:// 또는 https:// 로 적어 주세요.";
-        if (Member.Mode is not ("demo" or "api" or "platform" or "off")) return "회원 정보 연동 방식이 올바르지 않아요.";
+        if (Member.Mode is not ("api" or "platform" or "off")) return "회원 정보 연동 방식이 올바르지 않아요.";
         var pf = Member.Platform ??= new();
         if (Member.Mode == "platform")
         {
@@ -240,6 +257,8 @@ public sealed class KioskConfig
             if (!Regex.IsMatch(pf.CenterId ?? "", @"^\d{1,6}$")) return "센터 ID는 숫자로 적어 주세요 (마포 116).";
             if (!Regex.IsMatch(pf.BasePath ?? "", @"^/[\w./-]*$")) return "API 경로는 /be.asp/ty.youth 처럼 /로 시작해요.";
         }
+        if (pf.RetakeFrom is < 1 or > 31 || pf.RetakeTo is < 1 or > 31)
+            return "재수강 표시일은 1–31일 사이로 입력해 주세요.";
         if (pf.TokenMinutes is < 1 or > 1440) return "로그인 유지 시간은 1–1440분이에요.";
         foreach (var sc in new[] { pf.SpaceComma, pf.SpaceRental, pf.SpaceGroup })
             if (!string.IsNullOrEmpty(sc) && !Regex.IsMatch(sc, @"^\d{1,20}$")) return "자유공간 상품 코드는 숫자예요.";
@@ -304,6 +323,18 @@ public sealed class ConfigStore
             Write(loaded);
         }
         if (string.IsNullOrWhiteSpace(loaded.Card.Van)) loaded.Card.Van = "KICC"; // 예전 설정(빈 값) 보정
+        if (loaded.Member.Mode is not ("platform" or "api")) loaded.Member.Mode = "off";
+        if (loaded.MemberCard.Mode != "reader") loaded.MemberCard.Mode = "off";
+        if (loaded.GroupDb.Mode != "api") loaded.GroupDb.Mode = "off";
+        if (loaded.Card.Mode != "agent") loaded.Card.Mode = "off";
+        if (loaded.Parking.Mode != "api") loaded.Parking.Mode = "off";
+        if (loaded.Screen.AdminPin is "" or "1357" or "0000") loaded.Screen.AdminPin = app.AdminPin;
+        if (ServerClient.Trusted(app.ServerUrl) && app.DeviceKey.Length >= 24)
+        {
+            loaded.Server.Url = app.ServerUrl;
+            loaded.Server.DeviceKey = app.DeviceKey;
+        }
+        if (loaded.Screen.AdminPin is "1357" or "0000" || !Regex.IsMatch(loaded.Screen.AdminPin,@"^[0-9]{4}$")) loaded.Screen.AdminPin="";
         Current = loaded;
     }
 

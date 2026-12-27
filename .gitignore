@@ -15,3 +15,7 @@ server/data/
 
 # Engineer plaintext QR codes (excluded by default for security)
 엔지니어/
+
+renderer/node_modules/
+windows/dist-web/
+windows/dist-app/

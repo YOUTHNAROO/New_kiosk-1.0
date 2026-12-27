@@ -151,7 +151,7 @@ const CATEGORY_LABEL = Object.fromEntries(CATEGORIES);
 const KIND_LABEL = { web: '화면(web)', app: '앱(app)' };
 const SCREEN_LABEL = { home: '처음 화면', step: '이용 중', result: '완료 화면', admin: '관리자 화면' };
 const DEVICES = [['printer', '프린터'], ['card', '카드기'], ['parking', '주차']];
-const DEVICE_STATE = { ok: ['정상', 'ok'], demo: ['시연', 'demo'], off: ['사용 안 함', 'off'], error: ['오류', 'error'] };
+const DEVICE_STATE = { ok: ['정상', 'ok'], off: ['사용 안 함', 'off'], error: ['오류', 'error'] };
 const MAX_FILE = 1024 ** 3;
 
 /* ---------- 서버 ---------- */

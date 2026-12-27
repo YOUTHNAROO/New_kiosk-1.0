@@ -163,6 +163,12 @@ public static class KioskApi
                 }
                 k.Devices = (JsonObject)devices.DeepClone();
             }
+            if (body["updateStatus"] is JsonObject update)
+                k.UpdateStatus = new JsonObject {
+                    ["id"] = J.Clean(J.Str(update["id"]),64), ["state"] = J.Clean(J.Str(update["state"]),32),
+                    ["message"] = J.Clean(J.Str(update["message"]),180), ["generation"] = J.Long(update["generation"])
+                };
+            else k.UpdateStatus = null;
             k.LastSeen = now;
             if (reqSettings is not null) k.ReportedRevision = reqRev;
 
@@ -181,6 +187,8 @@ public static class KioskApi
                 k.PendingSecrets.Clear(); // 키오스크 쪽이 같거나 새로움 → 보낼 비밀값 없음
             }
 
+            // 연결이 끊겼던 단말이나 새로 설치한 단말도 서버에 저장한 공통 출구를 받는다.
+            if (ExitPlans.Sync(d, k)) send = KioskLogic.ForKiosk(k);
             var cmds = k.Commands.Select(c => new CommandOut(c.Id, c.Type)).ToList();
             k.Commands.Clear(); // 한 번만 내려 줌
             return (KioskLogic.Summary(k, now), send, cmds);

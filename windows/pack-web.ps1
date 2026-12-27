@@ -6,8 +6,8 @@ param([string]$Version = (Get-Date -Format 'yyyy.MM.dd-HHmm'))
 $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent (Split-Path -Parent $MyInvocation.MyCommand.Path)
 $out = Join-Path $root "windows\dist-web"
-$stage = Join-Path $env:TEMP "mapo-kiosk-web-$Version"
-if (Test-Path $stage) { Remove-Item $stage -Recurse -Force }
+if ($Version -eq 'bundled' -or $Version -notmatch '\A[0-9A-Za-z][0-9A-Za-z._-]{0,63}\z') { throw '버전 형식을 확인하세요.' }
+$stage = Join-Path $env:TEMP ([guid]::NewGuid().ToString('N'))
 New-Item -ItemType Directory -Force $stage, $out | Out-Null
 Copy-Item (Join-Path $root 'kiosk.html') $stage
 foreach ($d in 'kit', 'config', 'assets') { Copy-Item (Join-Path $root $d) (Join-Path $stage $d) -Recurse }

@@ -7,9 +7,9 @@ namespace MapoKiosk;
 
 /* --------------------------------------------------------------------------
    주변기기 연결부 — 키오스크 관리자 화면의 설정(KioskConfig)대로 만들어집니다.
-   · 카드 결제기: 시연 / 결제 에이전트(HTTP) / 사용 안 함
+   · 카드 결제기: 결제 에이전트(HTTP) / 사용 안 함
    · 영수증 프린터: 윈도우에 설치된 프린터(드라이버) 또는 COM 포트 ESC/POS(시리얼, SerialDevices.cs)
-   · 주차관제: 시연 / HTTP API / 사용 안 함
+   · 주차관제: HTTP API / 사용 안 함
    · 직원 호출: 관리 서버(또는 지정 주소)로 HTTP 전송
    · 회원 정보: 회원관리 시스템 · 활동단 회원 DB HTTP API (회원증 확인·콤마 가입·간편비밀번호)
    결제 에이전트·주차관제 API의 요청 모양은 windows/README.md 7장에 적어 두었습니다.
@@ -17,7 +17,7 @@ namespace MapoKiosk;
    -------------------------------------------------------------------------- */
 
 /// <summary>Detail: 통합플랫폼 승인 기록(approval_insert)에 쓰는 카드 정보 { cardNo(가린 번호), cardName, acquirer, purchaseCode, terminalId, responseCode, approvalDate, approvalTime }</summary>
-public sealed record PaymentResult(bool Approved, string? ApprovalNo, string? Message, bool Demo, JsonObject? Detail = null);
+public sealed record PaymentResult(bool Approved, string? ApprovalNo, string? Message, JsonObject? Detail = null);
 public sealed record TestResult(bool Ok, string Message);
 /// <summary>입차 차량. Image: 입차 사진 (data URL — 화면이 바로 띄울 수 있게 앱이 받아서 바꿔 줌)</summary>
 public sealed record Vehicle(string Id, string Plate, string InAt, string? Desc, string? Image = null);
@@ -25,11 +25,11 @@ public sealed record CancelResult(bool Cancelled, string? Message);
 
 public static class Http
 {
-    public static readonly HttpClient Client = new() { Timeout = TimeSpan.FromSeconds(15) };
+    public static readonly HttpClient Client = new(new HttpClientHandler { AllowAutoRedirect = false }) { Timeout = TimeSpan.FromSeconds(15) };
     /// <summary>카드를 꽂고 승인받을 때까지 기다려야 하는 결제용</summary>
-    public static readonly HttpClient Long = new() { Timeout = TimeSpan.FromSeconds(150) };
+    public static readonly HttpClient Long = new(new HttpClientHandler { AllowAutoRedirect = false }) { Timeout = TimeSpan.FromSeconds(150) };
     /// <summary>업데이트·엔지니어 파일처럼 큰 파일 (시간 제한은 부르는 쪽의 취소 토큰으로)</summary>
-    public static readonly HttpClient Big = new() { Timeout = Timeout.InfiniteTimeSpan };
+    public static readonly HttpClient Big = new(new HttpClientHandler { AllowAutoRedirect = false }) { Timeout = Timeout.InfiniteTimeSpan };
     public static string Short(Exception ex) => ex is TaskCanceledException ? "응답 시간 초과" : ex.InnerException?.Message ?? ex.Message;
 }
 
@@ -47,21 +47,21 @@ public sealed class Devices
 
     public static Devices Create(KioskConfig c) => new()
     {
-        Payment = c.Card.Mode switch { "agent" => new AgentPaymentTerminal(c.Card, c.VanName), "off" => new OffPaymentTerminal(), _ => new DemoPaymentTerminal() },
+        Payment = c.Card.Mode switch { "agent" => new AgentPaymentTerminal(c.Card, c.VanName), _ => new OffPaymentTerminal() },
         Printer = new ReceiptPrinter(c),
-        Parking = c.Parking.Mode switch { "api" => new ApiParking(c.Parking), "off" => new OffParking(), _ => new DemoParking(c.Parking.ShowImage) },
+        Parking = c.Parking.Mode switch { "api" => new ApiParking(c.Parking), _ => new OffParking() },
         Staff = new StaffCaller(c),
         Member = MemberApi.For(c.Member),
         Group = MemberApi.For(c.GroupDb),
         Platform = new YouthPlatform(c.Member.Platform ?? new()),
     };
 
-    /// <summary>관리 서버에 보고할 상태: ok · demo · off · error</summary>
+    /// <summary>관리 서버에 보고할 상태: ok · off · error</summary>
     public Dictionary<string, string> Status(KioskConfig c) => new()
     {
         ["printer"] = !c.Printer.Enabled ? "off" : Printer.LastError != null ? "error" : "ok",
-        ["card"] = c.Card.Mode switch { "demo" => "demo", "off" => "off", _ => Payment.LastError != null ? "error" : "ok" },
-        ["parking"] = c.Parking.Mode switch { "demo" => "demo", "off" => "off", _ => Parking.LastError != null ? "error" : "ok" },
+        ["card"] = c.Card.Mode switch { "off" => "off", _ => Payment.LastError != null ? "error" : "ok" },
+        ["parking"] = c.Parking.Mode switch { "off" => "off", _ => Parking.LastError != null ? "error" : "ok" },
     };
 }
 
@@ -76,32 +76,11 @@ public interface IPaymentTerminal
     Task<CancelResult> CancelAsync(string approvalNo, int amount, string approvedAt, CancellationToken ct);
 }
 
-public sealed class DemoPaymentTerminal : IPaymentTerminal
-{
-    public string? LastError => null;
-    public async Task<PaymentResult> ApproveAsync(int amount, string item, CancellationToken ct, int installment = 0)
-    {
-        await Task.Delay(1500, ct);
-        var no = Random.Shared.Next(10_000_000, 99_999_999).ToString();
-        Log.Info($"[시연 결제] {item} {amount:N0}원 승인 {no}{(installment > 1 ? $" (할부 {installment}개월)" : "")}");
-        var now = DateTime.Now;
-        return new PaymentResult(true, no, null, true, new JsonObject { ["cardNo"] = "123456******1234", ["cardName"] = "시연카드", ["acquirer"] = "시연카드사", ["purchaseCode"] = "00",
-            ["terminalId"] = "DEMO", ["responseCode"] = "0000", ["approvalDate"] = now.ToString("yyyyMMdd"), ["approvalTime"] = now.ToString("HHmmss") });
-    }
-    public Task<TestResult> TestAsync(CancellationToken ct) => Task.FromResult(new TestResult(true, "시연 모드예요. 결제는 항상 승인돼요."));
-    public async Task<CancelResult> CancelAsync(string approvalNo, int amount, string approvedAt, CancellationToken ct)
-    {
-        await Task.Delay(1200, ct);
-        Log.Info($"[시연 결제 취소] {approvalNo} {amount:N0}원");
-        return new CancelResult(true, "시연: 결제를 취소했어요.");
-    }
-}
-
 public sealed class OffPaymentTerminal : IPaymentTerminal
 {
     public string? LastError => null;
     public Task<PaymentResult> ApproveAsync(int amount, string item, CancellationToken ct, int installment = 0) =>
-        Task.FromResult(new PaymentResult(false, null, "지금은 카드 결제를 할 수 없어요. 결제 방법에서 '안내데스크에서 결제'를 골라 주세요.", false));
+        Task.FromResult(new PaymentResult(false, null, "지금은 카드 결제를 할 수 없어요. 1층 안내데스크로 와 주세요."));
     public Task<TestResult> TestAsync(CancellationToken ct) => Task.FromResult(new TestResult(false, "카드 결제기를 '사용 안 함'으로 해 두었어요."));
     public Task<CancelResult> CancelAsync(string approvalNo, int amount, string approvedAt, CancellationToken ct) =>
         Task.FromResult(new CancelResult(false, "카드 결제기를 '사용 안 함'으로 해 두어서 여기서 취소할 수 없어요. 결제 대행사 가맹점 화면에서 취소해 주세요."));
@@ -120,16 +99,16 @@ public sealed class AgentPaymentTerminal(KioskConfig.CardPart c, string van) : I
             using var res = await Http.Long.PostAsJsonAsync(Base + "/approve", new { amount, item, terminalId = c.TerminalId, van, installment }, ct);
             var j = await res.Content.ReadFromJsonAsync<JsonObject>(ct);
             LastError = null;
-            var ok = res.IsSuccessStatusCode && ((bool?)j?["approved"] ?? false);
+            var ok = res.IsSuccessStatusCode && (bool?)j?["approved"] == true && !string.IsNullOrWhiteSpace((string?)j?["approvalNo"]);
             Log.Info($"[결제] {item} {amount:N0}원 → {(ok ? "승인 " + (string?)j?["approvalNo"] : "거절 " + (string?)j?["message"])}");
             // 결제 에이전트가 카드 정보를 주면 통합플랫폼 승인 기록에 씀 (cardNo 는 가린 번호만)
-            return new PaymentResult(ok, (string?)j?["approvalNo"], ok ? null : (string?)j?["message"] ?? "카드 결제가 승인되지 않았어요.", false, ok ? j?.DeepClone() as JsonObject : null);
+            return new PaymentResult(ok, (string?)j?["approvalNo"], ok ? null : (string?)j?["message"] ?? "카드 결제가 승인되지 않았어요.", ok ? j?.DeepClone() as JsonObject : null);
         }
         catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
         {
             LastError = Http.Short(ex);
             Log.Error("결제 에이전트 연결 실패", ex);
-            return new PaymentResult(false, null, "결제기와 연결되지 않았어요. 안내데스크에서 결제해 주세요.", false);
+            return new PaymentResult(false, null, "결제기와 연결되지 않았어요. 안내데스크에서 결제해 주세요.");
         }
     }
 
@@ -227,7 +206,7 @@ public sealed class ReceiptPrinter(KioskConfig c)
     public async Task<TestResult> TestAsync(CancellationToken ct)
     {
         if (!p.Enabled) return new TestResult(false, "영수증 출력이 꺼져 있어요.");
-        var sample = Receipt.Sample();
+        var sample = Receipt.Diagnostics();
         sample["title"] = "테스트 영수증";
         var ok = await PrintAsync(sample, null, ct);
         var where = p.Connection == "serial" ? $"{p.Port} ({p.Baud}bps)" : string.IsNullOrWhiteSpace(p.Name) ? "기본 프린터" : p.Name;
@@ -254,50 +233,6 @@ public interface IParkingSystem
     Task<List<Vehicle>> FindAsync(string last4, CancellationToken ct);
     Task<string> RegisterAsync(Vehicle v, string purposeId, int minutes, CancellationToken ct); // 무료 종료 시각 "HH:mm"
     Task<TestResult> TestAsync(CancellationToken ct);
-}
-
-public sealed class DemoParking(bool showImage = true) : IParkingSystem
-{
-    public string? LastError => null;
-    public async Task<List<Vehicle>> FindAsync(string last4, CancellationToken ct)
-    {
-        await Task.Delay(500, ct);
-        if (last4 == "0000") return [];
-        string? Photo(string plate, string inAt, string color) => showImage ? EntryPhoto(plate, inAt, color) : null;
-        return [new("v1", $"12가 {last4}", "13:42", "흰색 승용차", Photo($"12가 {last4}", "13:42", "#E9ECF1")),
-                new("v2", $"305나 {last4}", "15:08", "회색 SUV", Photo($"305나 {last4}", "15:08", "#8A909C"))];
-    }
-
-    /// <summary>시연 입차 사진 (SVG) — '시연 사진' 표시가 들어 있음</summary>
-    static string EntryPhoto(string plate, string inAt, string color)
-    {
-        var day = DateTime.Now.ToString("yyyy-MM-dd");
-        var svg = $"""
-            <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 640 400" font-family="Noto Sans KR, sans-serif">
-            <defs><linearGradient id="s" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#46506A"/><stop offset="1" stop-color="#232838"/></linearGradient></defs>
-            <rect width="640" height="400" fill="url(#s)"/><path d="M0 300H640V400H0z" fill="#2B303E"/>
-            <path d="M30 400L230 300M610 400L410 300" stroke="#E8C547" stroke-width="6" opacity=".55"/>
-            <path d="M205 182L247 112H393L435 182z" fill="{color}"/><path d="M224 177L257 124H383L416 177z" fill="#A9C1D6"/>
-            <rect x="148" y="172" width="344" height="146" rx="40" fill="{color}"/>
-            <rect x="168" y="212" width="74" height="28" rx="12" fill="#FFF6C8"/><rect x="398" y="212" width="74" height="28" rx="12" fill="#FFF6C8"/>
-            <rect x="262" y="216" width="116" height="24" rx="6" fill="#2A2E38"/>
-            <rect x="246" y="260" width="148" height="42" rx="6" fill="#FFFFFF" stroke="#111" stroke-width="3"/>
-            <text x="320" y="290" font-size="25" font-weight="800" text-anchor="middle" fill="#111">{plate}</text>
-            <rect x="164" y="306" width="52" height="34" rx="8" fill="#111"/><rect x="424" y="306" width="52" height="34" rx="8" fill="#111"/>
-            <rect width="640" height="46" fill="#000" opacity=".5"/>
-            <text x="18" y="31" font-size="21" fill="#FFF">입차 {day} {inAt} · 정문 카메라</text>
-            <text x="622" y="31" font-size="21" font-weight="700" text-anchor="end" fill="#FFD34D">시연 사진</text></svg>
-            """;
-        return "data:image/svg+xml;base64," + Convert.ToBase64String(System.Text.Encoding.UTF8.GetBytes(svg));
-    }
-    public async Task<string> RegisterAsync(Vehicle v, string purposeId, int minutes, CancellationToken ct)
-    {
-        await Task.Delay(600, ct);
-        var t = TimeSpan.Parse(v.InAt).Add(TimeSpan.FromMinutes(minutes));
-        Log.Info($"[시연 주차] {v.Plate} {purposeId} {minutes}분");
-        return $"{(int)t.TotalHours % 24:00}:{t.Minutes:00}";
-    }
-    public Task<TestResult> TestAsync(CancellationToken ct) => Task.FromResult(new TestResult(true, "시연 모드예요. 입차 기록은 예시로 보여 줘요."));
 }
 
 public sealed class OffParking : IParkingSystem
@@ -381,7 +316,8 @@ public sealed class ApiParking(KioskConfig.ParkingPart p) : IParkingSystem
         using var res = await Http.Client.SendAsync(Req(HttpMethod.Post, "/discounts", new { vehicleId = v.Id, plate = v.Plate, minutes, purpose = purposeId }), ct);
         res.EnsureSuccessStatusCode();
         var j = await res.Content.ReadFromJsonAsync<JsonObject>(ct);
-        return (string?)j?["until"] ?? "";
+        if ((bool?)j?["ok"] == false || string.IsNullOrWhiteSpace((string?)j?["until"])) throw new KioskException("주차 등록 결과를 확인하지 못했어요. 안내데스크에 문의해 주세요.");
+        return (string)j!["until"]!;
     });
 
     public async Task<TestResult> TestAsync(CancellationToken ct)
@@ -414,7 +350,10 @@ public sealed class StaffCaller(KioskConfig c)
         {
             Content = JsonContent.Create(new { kioskId = c.Kiosk.Id, kioskName = c.Kiosk.Name, location = c.Kiosk.Location, screen, service, message = message ?? c.StaffCall.Message }),
         };
-        if (!string.IsNullOrEmpty(c.Server.DeviceKey)) req.Headers.Add("X-Device-Key", c.Server.DeviceKey);
+        if (!ServerClient.Trusted(url)) throw new KioskException("직원 호출 주소는 HTTPS 또는 이 PC의 주소여야 해요.");
+        if (!string.IsNullOrEmpty(c.Server.DeviceKey) && ServerClient.Trusted(c.Server.Url) &&
+            new Uri(url).GetLeftPart(UriPartial.Authority) == new Uri(c.Server.Url).GetLeftPart(UriPartial.Authority))
+            req.Headers.Add("X-Device-Key", c.Server.DeviceKey);
         try
         {
             using var res = await Http.Client.SendAsync(req, ct);
@@ -509,7 +448,7 @@ public sealed class MemberApi(string mode, string apiUrl, string apiKey, string 
         var m = await Send(HttpMethod.Get, byCard ? "/cards/" + Esc(cardId) : "/members?phone=" + Esc(phone), null, ct);
         if (m == null) return null;
         if (m["ok"] is JsonValue okv && okv.TryGetValue<bool>(out var ok) && !ok) throw new KioskException(byCard ? CardHelp : Trouble);
-        if (!IsActive(m))
+        if (string.IsNullOrWhiteSpace((string?)m["id"]) || !IsActive(m))
         {
             Log.Info($"쓸 수 없는 {(byCard ? "회원증" : "회원")} 확인 ({label}, status={(string?)m["status"] ?? "-"})"); // 개인정보는 남기지 않음
             throw new KioskException(byCard ? CardHelp : "이 번호로는 지금 이용할 수 없어요. 1층 안내데스크에 문의해 주세요.");
@@ -529,12 +468,37 @@ public sealed class MemberApi(string mode, string apiUrl, string apiKey, string 
         return m;
     }
 
+    public async Task<JsonObject> SubmitAsync(string path, JsonObject data, CancellationToken ct)
+    {
+        var result = await Send(HttpMethod.Post, path, data, ct);
+        if (path == "/auth/verify-code" && (bool?)result?["ok"] == false) return result!;
+        if ((bool?)result?["ok"] != true)
+            throw new KioskException((string?)result?["message"] ?? Trouble);
+        return result!;
+    }
+
+    public async Task<JsonNode> RoomsAsync(string cmd, JsonObject data, CancellationToken ct)
+    {
+        if (mode != "api") throw new KioskException("활동실 연동이 꺼져 있어요.");
+        var path = cmd switch
+        {
+            "rooms.slots" => $"/rooms/{Esc((string?)data["roomId"])}/availability?date={Esc((string?)data["date"])}",
+            "rooms.reserve" => "/reservations",
+            _ => "/rooms"
+        };
+        var write = cmd == "rooms.reserve";
+        using var res = await Http.Client.SendAsync(Req(write ? HttpMethod.Post : HttpMethod.Get, path, write ? data : null), ct);
+        if (res.StatusCode == System.Net.HttpStatusCode.Conflict) throw new KioskException("이미 예약된 시간이에요. 다시 골라 주세요.");
+        if (!res.IsSuccessStatusCode) throw new KioskException("활동실 예약 서버에 문의할 수 없어요. 안내데스크로 와 주세요.");
+        return await res.Content.ReadFromJsonAsync<JsonNode>(ct) ?? throw new KioskException(Trouble);
+    }
+
     public async Task<object> VerifyPinAsync(string memberId, string? phone, string pin, CancellationToken ct)
     {
         if (string.IsNullOrEmpty(memberId) || pin.Length != 6 || !pin.All(char.IsDigit)) return new { ok = false, message = "간편비밀번호 6자리를 눌러 주세요." };
         var r = await Send(HttpMethod.Post, $"/members/{Esc(memberId)}/verify-pin", new { pin, phone }, ct);
         if (r == null) return new { ok = false, message = Trouble };
-        var ok = r["ok"] is not JsonValue v || !v.TryGetValue<bool>(out var b) || b;
+        var ok = r["ok"] is JsonValue v && v.TryGetValue<bool>(out var b) && b;
         string? msg = ok ? null : (string?)r["message"] ?? "간편비밀번호가 맞지 않아요.";
         return new { ok, message = msg };
     }
@@ -544,7 +508,8 @@ public sealed class MemberApi(string mode, string apiUrl, string apiKey, string 
         var r = await Send(HttpMethod.Post, "/members", info.DeepClone(), ct);
         if (r == null || (r["ok"] is JsonValue v && v.TryGetValue<bool>(out var ok) && !ok))
             throw new KioskException((string?)r?["message"] ?? "가입하지 못했어요. 1층 안내데스크에 문의해 주세요.");
-        var id = (string?)r["id"] ?? throw new KioskException("가입하지 못했어요. 1층 안내데스크에 문의해 주세요.");
+        var id = (string?)r["id"];
+        if (string.IsNullOrWhiteSpace(id)) throw new KioskException("가입하지 못했어요. 1층 안내데스크에 문의해 주세요.");
         Log.Info($"콤마 회원가입 ({label}): {id}");
         return new { id };
     }
@@ -563,7 +528,9 @@ public sealed class MemberApi(string mode, string apiUrl, string apiKey, string 
         var r = await Send(HttpMethod.Post, $"/members/{Esc(memberId)}/mobile-pass", new { phone }, ct);
         if (r == null || (r["ok"] is JsonValue v && v.TryGetValue<bool>(out var ok) && !ok))
             throw new KioskException((string?)r?["message"] ?? "모바일패스를 보내지 못했어요. 1층 안내데스크에서 받을 수 있어요.");
-        var sentTo = (string?)r["sentTo"] ?? (phone is { Length: >= 4 } p ? $"010-••••-{p[^4..]}" : "");
+        var sentTo = (string?)r["sentTo"];
+        if (string.IsNullOrWhiteSpace(sentTo))
+            throw new KioskException("모바일패스 발송 결과를 확인하지 못했어요. 1층 안내데스크에 문의해 주세요.");
         return new { ok = true, sentTo };
     }
 
@@ -584,7 +551,6 @@ public sealed class MemberApi(string mode, string apiUrl, string apiKey, string 
 
     public async Task<TestResult> TestAsync(CancellationToken ct)
     {
-        if (mode == "demo") return new TestResult(true, $"시연 모드예요. 예시 회원으로 확인해요.");
         if (mode == "off") return new TestResult(false, $"{label} 연동을 '사용 안 함'으로 해 두었어요.");
         try
         {

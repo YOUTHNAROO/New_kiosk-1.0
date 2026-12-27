@@ -89,7 +89,7 @@ function icon(name) {
 /* ---------- 이름표 ---------- */
 const SCREEN_LABEL = { home: '처음 화면', step: '이용 중', result: '완료 화면', admin: '관리자 화면' };
 const DEVICES = [['printer', '프린터'], ['card', '카드기'], ['parking', '주차']];
-const DEVICE_STATE = { ok: ['정상', 'ok'], demo: ['시연', 'demo'], off: ['사용 안 함', 'off'], error: ['오류', 'error'] };
+const DEVICE_STATE = { ok: ['정상', 'ok'], off: ['사용 안 함', 'off'], error: ['오류', 'error'] };
 /** 키오스크 메뉴 6개 (CONTRACT.md 3장). 광고 "연결 메뉴"에 고를 수 있는 것 */
 const MENUS = [
   ['retake', '재수강 신청'],
@@ -263,8 +263,8 @@ const state = {
 };
 const maxUploadMB = () => state.serverInfo?.maxUploadMB || 300;
 const isLocalHost = () => ['localhost', '127.0.0.1', '[::1]', '::1'].includes(location.hostname);
-/** 키오스크에 넣을 서버 주소: 서버 PC에서 localhost로 열었으면 이 PC의 네트워크 주소 */
-const kioskServerAddress = () => (isLocalHost() && state.serverInfo?.addresses?.[0]) || location.origin;
+/** 키오스크에 넣을 서버 주소: 현재 접속 주소 */
+const kioskServerAddress = () => location.origin;
 
 /* ---------- 작은 부품 ---------- */
 function pill(text, tone = 'neutral', dot = true) {
@@ -547,7 +547,7 @@ function renderLogin(message) {
       pw.select();
     }
   });
-  $('#app').replaceChildren(authFrame(h('h1', null, '키오스크 관리 웹'), h('p', null, '관리 비밀번호를 입력해 주세요.'), form));
+  $('#app').replaceChildren(authFrame(h('h1', null, '키오스크 운영자 콘솔'), h('p', null, '관리 비밀번호를 입력해 주세요.'), form));
   document.title = '로그인 · 키오스크 관리';
   pw.focus();
 }
@@ -607,7 +607,8 @@ async function logout() {
 const ROUTES = {
   kiosks: { title: '키오스크', icon: 'kiosk', render: pageKiosks },
   ads: { title: '광고', icon: 'ads', render: pageAds },
-  updates: { title: '업데이트', icon: 'update', render: pageUpdates },
+  map: { title: '배치도 관리', icon: 'kiosk', render: pageWayfinding },
+  updates: { title: '온라인 업데이트', icon: 'update', render: pageUpdates },
   payments: { title: '결제 현황', icon: 'pay', render: pagePayments },
   refunds: { title: '환불 신청', icon: 'refund', render: pageRefunds },
   guestbook: { title: '콤마 방명록', icon: 'book', render: pageGuestbook },
@@ -621,7 +622,7 @@ function renderShell() {
     h('a', { href: `#/${key}`, 'data-route': key }, icon(r.icon), h('span', null, r.title),
       key === 'staff-calls' ? h('span', { class: 'nav-badge', id: 'nav-badge', hidden: true }) : null)));
   const sidebar = h('aside', { class: 'sidebar', id: 'sidebar' },
-    h('a', { class: 'brand', href: '#/kiosks', 'aria-label': '시립마포청소년센터 키오스크 관리 — 처음으로' }, logoImg('brand-logo'), h('span', { class: 'brand-sub' }, '키오스크 관리')),
+    h('a', { class: 'brand', href: '#/kiosks', 'aria-label': '시립마포청소년센터 키오스크 관리 — 처음으로' }, logoImg('brand-logo'), h('span', { class: 'brand-sub' }, '키오스크 운영자 콘솔')),
     nav,
     h('div', { class: 'sidebar-foot' },
       h('div', { class: 'live', id: 'live', 'data-state': 'connecting' }, h('span', { class: 'live-dot', 'aria-hidden': 'true' }), h('span', { id: 'live-text' }, '실시간 연결 중…')),
@@ -809,16 +810,16 @@ const DEFAULT_SETTINGS = {
   screen: { idleSeconds: 90, adminPin: '' },
   printer: { enabled: true, connection: 'driver', name: '', port: 'COM1', baud: 115200, feedLines: 4, paperWidth: 80, footer: '시립마포청소년센터', logo: true, business: { name: '시립마포청소년센터', number: '105-82-16725', ceo: '하중래', address: '서울 마포구 월드컵로 212 (성산동 370)', tel: '02-3153-5900' } },
   menus: { retake: true, refund: true, mcard: true, parking: true, comma: true, facility: true },
-  member: { mode: 'demo', apiUrl: '', apiKey: '', platform: { url: 'http://platform.youth.seoul.kr', basePath: '/be.asp/ty.youth', centerId: '116', apiKey: '', userId: 'KIOSK', ip: '', write: false, postJson: false, tokenMinutes: 30, spaceComma: '90000000878', spaceRental: '90000000879', spaceGroup: '90000000880' } },
-  groupDb: { mode: 'demo', apiUrl: '', apiKey: '' },
+  member: { mode: 'off', apiUrl: '', apiKey: '', platform: { url: 'http://platform.youth.seoul.kr', basePath: '/be.asp/ty.youth', centerId: '116', apiKey: '', userId: 'KIOSK', ip: '', write: false, postJson: false, tokenMinutes: 30, limitRetake: false, retakeFrom: 1, retakeTo: 31, spaceComma: '90000000878', spaceRental: '90000000879', spaceGroup: '90000000880' } },
+  groupDb: { mode: 'off', apiUrl: '', apiKey: '' },
   guardian: { enabled: true, underAge: 15 },
   comma: { maxAge: 24 }, // survey는 editableSettings에서 채움
   staffQr: { codes: [] },
   access: { reasons: ['교실 공사중', '대관중', '사용중지', '시설 점검', '행사 준비'], blocks: [] },
-  memberCard: { mode: 'demo', input: 'keyboard', port: 'COM2', baud: 9600 },
-  card: { mode: 'demo', agentUrl: 'http://127.0.0.1:8090', van: 'KICC', vanOther: '', terminalId: '', allowDeskPayment: true },
+  memberCard: { mode: 'off', input: 'keyboard', port: 'COM2', baud: 9600 },
+  card: { mode: 'off', agentUrl: 'http://127.0.0.1:8090', van: 'KICC', vanOther: '', terminalId: '' },
   // 예전 목적별 freeMinutes는 기본값에 넣지 않음 (있으면 그대로 두고 화면에만 안 보임)
-  parking: { mode: 'demo', apiUrl: '', apiKey: '', memberMinutes: 120, showImage: true, feeText: '무료 시간이 지나면 10분마다 500원이 붙어요.' },
+  parking: { mode: 'off', apiUrl: '', apiKey: '', memberMinutes: 120, showImage: true, feeText: '무료 시간이 지나면 10분마다 500원이 붙어요.' },
   staffCall: { enabled: true, url: '', message: '키오스크에서 직원을 호출했어요' },
 };
 /** card.van 코드와 화면 이름 (CONTRACT.md 2장) */
@@ -840,7 +841,7 @@ const DEFAULT_SURVEY = [
   { id: 'day', title: '콤마DAY에서 뭐 하고 싶나요?', type: 'single', options: ['만들기', '힐링/쉬기', '게임/대회', '친구랑 활동'], etc: true, optional: true },
   { id: 'rental', title: '오늘 빌릴 보드게임이 있나요?', type: 'text', options: [], etc: false, optional: true },
 ];
-DEFAULT_SETTINGS.comma = { survey: clone(DEFAULT_SURVEY) };
+DEFAULT_SETTINGS.comma.survey = clone(DEFAULT_SURVEY);
 /** 키오스크의 지금 설문 (설정에 없으면 기본 설문) */
 function surveyOf(kioskId) {
   const s = state.kiosks.find((k) => k.kioskId === kioskId)?.settings?.comma?.survey;
@@ -1496,13 +1497,20 @@ function editKioskSettings(id) {
   const printerConn = sel('printer.connection', [['driver', '윈도우 프린터'], ['serial', '시리얼(COM) 포트']]);
   const printerSerial = [txt('printer.port', { placeholder: 'COM1', pattern: 'COM[0-9]{1,3}', maxlength: 6 }), sel('printer.baud', [['9600', '9600'], ['19200', '19200'], ['38400', '38400'], ['57600', '57600'], ['115200', '115200']], { 'data-type': 'num' }), num('printer.feedLines', { min: 0, max: 20 })];
   const printerSerialRow = h('div', { class: 'grid2', style: 'margin-top:12px' }, field('프린터 포트', printerSerial[0]), field('통신 속도 (bps)', printerSerial[1]), field('자르기 전에 올릴 줄 수', printerSerial[2]));
-  const cardMode = sel('card.mode', [['demo', '시연 (항상 승인)'], ['agent', '결제 에이전트'], ['off', '사용 안 함']]);
+  const cardMode = sel('card.mode', [['agent', '결제 에이전트'], ['off', '사용 안 함']]);
   const vanSel = sel('card.van', VANS);
   const vanOther = txt('card.vanOther', { maxlength: 50, placeholder: 'VAN사 이름' });
   const vanOtherField = field('기타 VAN사 이름', vanOther);
   const cardFields = [txt('card.agentUrl', { placeholder: 'http://127.0.0.1:8090' }), vanSel, txt('card.terminalId'), vanOther];
+  const limitRetake = switchBox('이 기기에서 표시 기간 더 좁히기', base.member.platform.limitRetake, { name: 'member.platform.limitRetake' });
+  const retakeDays = h('div', { class: 'grid2', style: 'margin-top:12px' },
+    field('매월 시작일', num('member.platform.retakeFrom', { min: 1, max: 31 })),
+    field('매월 종료일', num('member.platform.retakeTo', { min: 1, max: 31 })));
+  const syncRetake = () => { retakeDays.hidden = !limitRetake.input.checked; };
+  limitRetake.input.addEventListener('change', syncRetake);
+  syncRetake();
   const menuSwitches = MENUS.map(([id, label]) => switchBox(label, getPath(base, `menus.${id}`) !== false, { name: `menus.${id}` }));
-  const memberMode = sel('member.mode', [['demo', '시연'], ['platform', '통합플랫폼 (기존 키오스크와 같은 DB)'], ['api', '회원관리 API'], ['off', '사용 안 함']]);
+  const memberMode = sel('member.mode', [['platform', '통합플랫폼 (기존 키오스크와 같은 DB)'], ['api', '회원관리 API'], ['off', '사용 안 함']]);
   const memberFields = [txt('member.apiUrl', { placeholder: 'https://' }), secret('member.apiKey')];
   // 서울시 청소년시설 통합플랫폼(짐어스) — 기존 키오스크 Gymus.ini [SERVER] 값과 같음
   const pf = {
@@ -1520,10 +1528,10 @@ function editKioskSettings(id) {
       field('통합플랫폼 주소', pf.url), field('API 경로', pf.basePath), field('센터 ID', pf.centerId, { hint: '시립마포청소년센터 116' }),
       field('API 키 (새 값만)', pf.apiKey, { hint: '기존 키오스크 Gymus.ini [SERVER] API_KEY (BASE64를 푼 글자). 비워 두면 그대로 써요.' })),
     h('div', { style: 'margin-top:12px' }, pfWrite.el),
-    h('p', { class: 'hint' }, '끄면 회원·강좌·공지만 읽고 카드 결제는 숨겨요(안내데스크 결제). 업체(짐어스)와 저장 형식을 확인한 뒤 켜 주세요. 연결 확인은 키오스크 엔지니어 설정 > 회원 정보 연동에서 해요.'),
+    h('p', { class: 'hint' }, '끄면 회원·강좌·공지만 읽고 카드 결제는 숨겨요(안내데스크 문의). 업체(짐어스)와 저장 형식을 확인한 뒤 켜 주세요. 연결 확인은 키오스크 엔지니어 설정 > 회원 정보 연동에서 해요.'),
     h('div', { class: 'grid2', style: 'margin-top:12px' },
       field('자유공간 상품 코드 · 콤마', pf.comma), field('공간대여(링키·동행나루)', pf.rental), field('청소년활동단', pf.group)));
-  const groupMode = sel('groupDb.mode', [['demo', '시연'], ['api', '활동단 DB API'], ['off', '사용 안 함']]);
+  const groupMode = sel('groupDb.mode', [['api', '활동단 DB API'], ['off', '사용 안 함']]);
   const groupFields = [txt('groupDb.apiUrl', { placeholder: 'https://' }), secret('groupDb.apiKey')];
   const guardOn = switchBox('보호자 연락처 받기', getPath(base, 'guardian.enabled') !== false, { name: 'guardian.enabled' });
   const guardAge = num('guardian.underAge', { min: 1, max: 24 });
@@ -1535,13 +1543,12 @@ function editKioskSettings(id) {
   const surveyEd = surveyEditor(base.comma.survey, k.kioskId);
   const accessEd = accessEditor(base.access, k.kioskId);
   const staffEd = staffQrEditor(base.staffQr, k.kioskId);
-  const cardReaderMode = sel('memberCard.mode', [['demo', '시연'], ['reader', '카드 리더'], ['off', '사용 안 함 (휴대폰 번호로만 확인)']]);
+  const cardReaderMode = sel('memberCard.mode', [['reader', '카드 리더'], ['off', '사용 안 함 (휴대폰 번호로만 확인)']]);
   const cardReaderInput = sel('memberCard.input', [['keyboard', '키보드 입력식 USB 리더'], ['serial', '시리얼(COM) 리더'], ['app', '리더기 SDK']]);
   const cardReaderInputField = field('리더 입력 방식', cardReaderInput, { hint: 'USB 리더가 카드 번호를 키보드처럼 입력하면 "키보드 입력식"을 골라요. 기존 키오스크의 바코드 리더는 시리얼(COM2 · 9600)이에요.' });
   const cardReaderSerial = [txt('memberCard.port', { placeholder: 'COM2', pattern: 'COM[0-9]{1,3}', maxlength: 6 }), sel('memberCard.baud', [['9600', '9600'], ['19200', '19200'], ['38400', '38400'], ['57600', '57600'], ['115200', '115200']], { 'data-type': 'num' })];
   const cardReaderSerialFields = [field('리더 포트', cardReaderSerial[0]), field('통신 속도 (bps)', cardReaderSerial[1])];
-  const deskPay = switchBox('안내데스크 결제 허용', getPath(base, 'card.allowDeskPayment') !== false, { name: 'card.allowDeskPayment', 'aria-describedby': 'desk-pay-hint' });
-  const parkMode = sel('parking.mode', [['demo', '시연'], ['api', '주차관제 API'], ['off', '사용 안 함']]);
+  const parkMode = sel('parking.mode', [['api', '주차관제 API'], ['off', '사용 안 함']]);
   const parkFields = [txt('parking.apiUrl', { placeholder: 'https://' }), secret('parking.apiKey')];
   const parkImageHint = h('p', { class: 'hint', id: nextId('park-img-hint') }, '주차관제 시스템이 입차 사진을 주면 차량 고르기·주차 완료 화면에 함께 보여요.');
   const parkImage = switchBox('입차 사진 보여 주기', getPath(base, 'parking.showImage') !== false, { name: 'parking.showImage', 'aria-describedby': parkImageHint.id });
@@ -1628,12 +1635,16 @@ function editKioskSettings(id) {
       field('키오스크 이름', txt('kiosk.name', { required: true, maxlength: 60 }), { required: true }),
       field('설치 위치', txt('kiosk.location', { placeholder: '예: 1층 로비', maxlength: 60 })))),
     fieldset('화면', h('div', { class: 'grid2' },
-      field('무입력 복귀 시간(초)', num('screen.idleSeconds', { min: 10, max: 3600 }), { hint: '아무도 누르지 않으면 이 시간 뒤에 처음 화면으로 돌아가요.' }),
+      field('무입력 복귀 시간(초)', num('screen.idleSeconds', { min: 30, max: 600 }), { hint: '아무도 누르지 않으면 이 시간 뒤에 처음 화면으로 돌아가요.' }),
       field('관리자 PIN (새 값만)', secret('screen.adminPin', { inputmode: 'numeric', pattern: '[0-9]{4}', maxlength: 4, title: '숫자 4자리' }), { hint: '숫자 4자리. 비워 두면 지금 PIN을 그대로 써요.' }))),
     fieldset('메뉴 켜기/끄기',
       h('div', { class: 'menu-switches' }, menuSwitches.map((s) => s.el)),
       h('p', { class: 'hint', style: 'margin-top:8px' }, '끈 메뉴는 처음 화면에서 빠지고 나머지 메뉴가 칸을 채워요.')),
 
+    fieldset('재수강 신청 표시 기간',
+      h('p', { class: 'hint' }, '통합플랫폼의 재접수 기간을 자동 적용해요. 기간 밖이거나 일정을 확인하지 못하면 재수강 메뉴만 숨겨요.'),
+      limitRetake.el, retakeDays,
+      h('p', { class: 'hint' }, '제한을 켜면 두 기간이 겹치는 날만 표시해요. 시작일이 종료일보다 크면 다음 달 종료일까지예요.')),
     group('콤마·회원', '회원관리 시스템 연동, 콤마 회원가입, 설문, 이용 제한, 직원 QR은 키오스크 관리자 화면이 아니라 여기서 정해요.'),
     fieldset('회원관리 시스템 연동', h('div', { class: 'grid2' },
       field('연동 방식', memberMode, { hint: '사용 안 함: 휴대폰 번호로 회원을 찾지 않아요.' }),
@@ -1679,9 +1690,7 @@ function editKioskSettings(id) {
       field('에이전트 주소', cardFields[0], { hint: '결제 에이전트일 때만 써요.' }),
       field('VAN사', vanSel),
       field('단말기 번호', cardFields[2]),
-      vanOtherField),
-    h('div', { class: 'field', style: 'margin-top:14px' }, deskPay.el,
-      h('p', { class: 'hint', id: 'desk-pay-hint' }, "끄면 재수강 결제 방법에서 '안내데스크에서 결제'가 사라져요."))),
+      vanOtherField)),
     fieldset('주차 연동', h('div', { class: 'grid2' },
       field('연동 방식', parkMode),
       field('API 주소', parkFields[0], { hint: '주차관제 API일 때만 써요.' }),
@@ -1711,6 +1720,7 @@ function editKioskSettings(id) {
         else v = el.value.trim();
         setPath(out, el.name, v);
       }
+      delete out.wayfinding;
       out.kiosk.id = k.kioskId;
       out.server = { ...clone(base.server), deviceKey: '' }; // 서버 연결 정보는 바꾸지 않음
       if (out.card.van !== 'ETC') out.card.vanOther = '';
@@ -2045,15 +2055,538 @@ function uploadAd(onDone) {
 /* ==========================================================================
    업데이트
    ========================================================================== */
+async function pageWayfinding(main, ctx) {
+  const maps = window.NarooMap;
+  const [list, initial] = await Promise.all([api('GET', '/api/kiosks'), api('GET', '/api/exit-plan')]);
+  if (!ctx.alive()) return;
+  let shared = initial,
+    device = list[0],
+    model,
+    raw,
+    entries,
+    exit = 0,
+    mode = 'view',
+    common = !device,
+    needsPosition = false,
+    dirty = false,
+    busy = false;
+  const view = h(
+    'div',
+    { class: 'page' },
+    pageHead('배치도 관리', '기기별로 현재 위치를 정하고, 출구 정보는 모든 키오스크에 함께 적용합니다.'),
+  );
+  const bar = h('div', { class: 'way-bar' }),
+    panel = h('div', { class: 'way-grid' }),
+    sync = h('section', { class: 'card way-sync' });
+  view.append(bar, panel, sync);
+  main.replaceChildren(view);
+  const name = (k) => (k.name || k.kioskId) + ' · ' + k.kioskId;
+  function status() {
+    sync.replaceChildren(
+      h(
+        'div',
+        { class: 'way-title' },
+        h('h2', null, '출구 동기화'),
+        pill(shared.version ? '공통 버전 ' + shared.version : '원본 도면', 'neutral', false),
+      ),
+      list.length
+        ? h(
+            'div',
+            { class: 'way-devices' },
+            list.map((k) => {
+              const version = k.settings?.wayfinding?.shared?.version || 0;
+              const stale = version !== shared.version;
+              return h(
+                'div',
+                null,
+                h('span', null, name(k)),
+                pill(
+                  !k.online ? '오프라인' : stale ? '다시 불러오기' : k.settingsPending ? '수신 대기' : '설정 수신',
+                  !k.online ? 'neutral' : stale || k.settingsPending ? 'warn' : 'success',
+                ),
+              );
+            }),
+          )
+        : h('p', { class: 'hint' }, '등록된 기기가 없습니다. 앞으로 연결되는 기기에도 공통 출구가 적용됩니다.'),
+    );
+  }
+  function accept(k) {
+    const current = list.find((x) => x.kioskId === k.kioskId);
+    if (current) Object.assign(current, k);
+    else list.push(k);
+    upsert(state.kiosks, k, { key: 'kioskId' });
+  }
+  ctx.onEvent = (type, data) => {
+    if (type !== 'kioskStatus') return;
+    const count = list.length;
+    accept(data);
+    status();
+    if (list.length !== count) drawBar();
+  };
+  function loadFloor(id) {
+    raw = maps.floors.find((f) => f.id === id);
+    entries = clone(maps.applyExits(raw, shared.floors[id]).entries);
+    exit = 0;
+    mode = 'view';
+  }
+  function loadDevice(k) {
+    device = k;
+    dirty = false;
+    needsPosition = false;
+    model = k ? clone(maps.settings(k.settings?.wayfinding)) : null;
+    if (model) delete model.shared;
+    loadFloor(model?.floor || '1F');
+  }
+  async function discard() {
+    return (
+      !busy &&
+      (!dirty ||
+        (await confirmDialog({
+          title: '변경 내용을 취소할까요?',
+          message: '아직 저장하지 않은 변경 내용이 사라집니다.',
+          confirmText: '변경 취소',
+        })))
+    );
+  }
+  function drawBar() {
+    const tab = (label, next) =>
+      btn(label, {
+        kind: common === next ? 'primary' : 'secondary',
+        attrs: { disabled: !next && !list.length },
+        onClick: async () => {
+          if (next === common || !(await discard())) return;
+          common = next;
+          loadDevice(device || list[0]);
+          draw();
+        },
+      });
+    const selector = select(
+      list.map((k) => [k.kioskId, name(k)]),
+      device?.kioskId,
+      {
+        'aria-label': '키오스크 선택',
+        onchange: async (e) => {
+          const k = list.find((k) => k.kioskId === e.target.value);
+          if (!k || !(await discard())) {
+            e.target.value = device.kioskId;
+            return;
+          }
+          loadDevice(k);
+          draw();
+        },
+      },
+    );
+    bar.replaceChildren(
+      tab('기기별 위치 · 경로', false),
+      tab('공통 출구 편집', true),
+      common ? h('span', { class: 'hint' }, '모든 기기 · ' + list.length + '대') : selector,
+    );
+  }
+  function locate(i) {
+    exit = i;
+    mode = common ? 'view' : 'path';
+    draw();
+  }
+  function edit(next) {
+    mode = mode === next ? 'view' : next;
+    draw();
+  }
+  function changeDoor(point) {
+    const chosen = raw.raw.doors
+      .map(([x, y], i) => ({ i, d: Math.hypot(x - point[0], y - point[1]) }))
+      .sort((a, b) => a.d - b.d)[0];
+    if (chosen.d > 65) return toast('주황색으로 표시된 출입문 중심을 눌러 주세요.');
+    if (entries.some((e, i) => i !== exit && e.door === chosen.i)) return toast('이미 등록된 출구입니다.');
+    entries[exit].door = chosen.i;
+    dirty = true;
+    mode = 'view';
+    draw();
+  }
+  async function saveCommon() {
+    if (busy) return;
+    const label = entries[exit].label.trim();
+    if (!label) return toast('출구 이름을 입력하세요.');
+    const invalid = entries.findIndex((e) => !e.label.trim());
+    if (invalid >= 0) {
+      locate(invalid);
+      return toast('출구 이름을 확인하세요.');
+    }
+    if (
+      !(await confirmDialog({
+        title: '모든 키오스크에 출구를 적용할까요?',
+        message:
+          raw.id +
+          '의 출구 정보가 현재 ' +
+          list.length +
+          '대와 이후 연결되는 기기에 반영됩니다. 각 기기의 현재 위치는 유지하며 변경된 출구의 경로 확인은 해제합니다.',
+        confirmText: '전체 기기에 적용',
+      }))
+    )
+      return;
+    busy = true;
+    panel.inert = bar.inert = true;
+    try {
+      const result = await api('PUT', '/api/exit-plan', {
+        version: shared.version,
+        floor: raw.id,
+        exits: entries.map((e) => ({ ...e, label: e.label.trim() })),
+      });
+      shared = result.plan;
+      result.kiosks.forEach(accept);
+      dirty = false;
+      mode = 'view';
+      entries = clone(shared.floors[raw.id]);
+      draw();
+      status();
+      toast('출구 정보를 저장했습니다. 각 기기가 다음 연결 시 받습니다.');
+    } catch (e) {
+      toast(e.message);
+    } finally {
+      busy = false;
+      panel.inert = bar.inert = false;
+    }
+  }
+  async function saveDevice() {
+    if (busy || !device) return;
+    if (needsPosition || !maps.validPoint(model.point, raw)) return toast('도면에서 실제 설치 위치를 선택하세요.');
+    const currentFloor = maps.applyExits(raw, entries);
+    for (const [i, r] of model.routes.entries()) {
+      if (!maps.clearPath(currentFloor, model, i)) r.verified = false;
+    }
+    if (
+      !(await confirmDialog({
+        title: '배치도를 적용할까요?',
+        message:
+          name(device) +
+          ' · ' +
+          raw.id +
+          '에 현장 확인한 경로 ' +
+          model.routes.filter((r) => r.verified).length +
+          '개를 반영합니다. 다른 기기의 설정은 유지됩니다.',
+        confirmText: '저장하고 적용',
+      }))
+    )
+      return;
+    busy = true;
+    panel.inert = bar.inert = true;
+    try {
+      const saved = await api('PUT', '/api/kiosks/' + enc(device.kioskId) + '/settings', {
+        expectedExitVersion: shared.version,
+        wayfinding: model,
+        kiosk: {
+          location:
+            device.settings?.wayfinding?.floor === raw.id
+              ? device.settings?.kiosk?.location || device.location || raw.id + ' ' + raw.name
+              : raw.id + ' ' + raw.name,
+        },
+      });
+      accept(saved);
+      dirty = false;
+      mode = 'view';
+      draw();
+      status();
+      toast('기기별 위치와 경로를 저장했습니다.');
+    } catch (e) {
+      toast(e.message);
+    } finally {
+      busy = false;
+      panel.inert = bar.inert = false;
+    }
+  }
+  function draw() {
+    drawBar();
+    const f = maps.applyExits(raw, entries);
+    const map = maps.plan(f, null, () => {}, false);
+    const route = common ? null : model.routes[exit];
+    const empty = !route?.via.length;
+    const layer = common ? '' : mode === 'route' || mode === 'path' ? 'edit' : 'review';
+    maps.annotate(map, f, common ? null : model, layer === 'review' ? -1 : exit, locate, layer);
+    map.querySelectorAll('.fg-room').forEach((el) => {
+      el.removeAttribute('tabindex');
+      el.removeAttribute('role');
+    });
+    if (mode === 'door') {
+      map.classList.add('pick-door');
+      raw.raw.doors.forEach(([x, y], i) => {
+        if (entries.some((e) => e.door === i)) return;
+        const dot = document.createElementNS('http://www.w3.org/2000/svg', 'circle');
+        for (const [key, value] of Object.entries({
+          cx: x,
+          cy: y,
+          r: 20,
+          tabindex: 0,
+          role: 'button',
+          'aria-label': '문 ' + (i + 1),
+          class: 'way-door',
+          'data-door': i,
+        }))
+          dot.setAttribute(key, value);
+        dot.onkeydown = (e) => {
+          if (e.key === 'Enter' || e.key === ' ') {
+            e.preventDefault();
+            changeDoor([x, y]);
+          }
+        };
+        map.append(dot);
+      });
+    }
+    map.onclick = (e) => {
+      if (!['door', 'pin', 'route'].includes(mode)) return;
+      const p = new DOMPoint(e.clientX, e.clientY).matrixTransform(map.getScreenCTM().inverse());
+      const point = [Math.round(p.x), Math.round(p.y)];
+      if (mode === 'door') return changeDoor(point);
+      if (!maps.validPoint(point, f)) return toast('도면 안쪽 지점을 선택하세요.');
+      if (mode === 'pin') {
+        model.point = point;
+        needsPosition = false;
+        model.routes.forEach((r) => (r.verified = false));
+        mode = 'view';
+      } else if (route.via.length < 40) {
+        route.via.push(point);
+        route.verified = false;
+      } else return toast('경유점은 최대 40개입니다.');
+      dirty = true;
+      draw();
+    };
+    const floorTabs = h(
+      'div',
+      { class: 'way-buttons' },
+      maps.floors.map((b) =>
+        btn(b.id, {
+          kind: b.id === raw.id ? 'primary' : 'secondary',
+          onClick: async () => {
+            if (b.id === raw.id) return;
+            if (common) {
+              if (!(await discard())) return;
+              dirty = false;
+              loadFloor(b.id);
+            } else {
+              if (
+                !(await confirmDialog({
+                  title: '설치 층 변경',
+                  message: '현재 위치와 경유점을 다시 설정합니다. 저장하기 전까지 기기에 반영되지 않습니다.',
+                  confirmText: '층 변경',
+                }))
+              )
+                return;
+              loadFloor(b.id);
+              model = {
+                revision: maps.revision,
+                floor: b.id,
+                point: [Math.round(b.box[0] + b.box[2] / 2), Math.round(b.box[1] + b.box[3] / 2)],
+                routes: b.exits.map(() => ({ via: [] })),
+              };
+              dirty = true;
+              needsPosition = true;
+              mode = 'pin';
+            }
+            draw();
+          },
+        }),
+      ),
+    );
+    const choices = h(
+      'div',
+      { class: 'way-buttons' },
+      entries.map((e, i) =>
+        btn('출구 ' + (i + 1) + (!common && maps.confirmed(f, model, i) ? ' ✓' : ''), {
+          kind: i === exit ? 'primary' : 'secondary',
+          onClick: () => locate(i),
+        }),
+      ),
+    );
+    const controls = h(
+      'section',
+      { class: 'card way-tools' },
+      h('h2', null, common ? '공통 출구 · 층 선택' : '설치 위치'),
+      floorTabs,
+    );
+    const entry = entries[exit];
+    let note, summary, tag;
+    if (common) {
+      const title = input({
+        value: entry.label,
+        maxlength: 16,
+        'aria-label': '출구 이름',
+        oninput: (e) => {
+          entry.label = e.target.value;
+          dirty = true;
+        },
+      });
+      const kind = select(
+        [
+          ['emergency', '비상구'],
+          ['exit', '일반 출구'],
+        ],
+        entry.kind,
+        {
+          'aria-label': '출구 종류',
+          onchange: (e) => {
+            entry.kind = e.target.value;
+            dirty = true;
+            draw();
+          },
+        },
+      );
+      const angle = select(
+        maps.directions.map((v, i) => [
+          i,
+          v + ' ' + ['오른쪽', '오른쪽 아래', '아래', '왼쪽 아래', '왼쪽', '왼쪽 위', '위', '오른쪽 위'][i],
+        ]),
+        entry.direction,
+        {
+          'aria-label': '나가는 방향',
+          onchange: (e) => {
+            entry.direction = Number(e.target.value);
+            dirty = true;
+            draw();
+          },
+        },
+      );
+      controls.append(
+        choices,
+        field('출구 이름', title),
+        h('div', { class: 'way-pair' }, field('종류', kind), field('나가는 방향', angle)),
+        btn(mode === 'door' ? '위치 선택 취소' : '출구 위치 변경', {
+          kind: mode === 'door' ? 'primary' : 'secondary',
+          onClick: () => edit('door'),
+        }),
+        btn('이 층 원본 복원', {
+          onClick: () => {
+            entries = maps.originalExits(raw);
+            dirty = true;
+            mode = 'view';
+            draw();
+          },
+        }),
+        h(
+          'p',
+          { class: 'hint' },
+          '실제 출입문과 나가는 방향을 확인한 후 적용하세요. 현재 위치는 기기마다 따로 관리합니다.',
+        ),
+        btn('모든 기기에 동기화', { kind: 'primary', icon: 'send', onClick: saveCommon }),
+      );
+      note =
+        mode === 'door' ? '주황색 원을 눌러 새 출입문을 선택하세요.' : '초록색은 비상구, 파란색은 일반 출구입니다.';
+      summary =
+        maps.exitName(f, exit) +
+        ' · ' +
+        entry.label +
+        '  ' +
+        maps.directions[entry.direction] +
+        '  ( ' +
+        f.exits[exit].join(', ') +
+        ' )';
+      tag = pill('전체 기기 공통', 'success');
+    } else {
+      const clear = maps.clearPath(f, model, exit);
+      const verify = h('input', {
+        type: 'checkbox',
+        disabled: !clear,
+        checked: clear && route.verified === true,
+        onchange: (e) => {
+          route.verified = e.target.checked;
+          dirty = true;
+          mode = 'path';
+          draw();
+        },
+      });
+      const setVia = (points) => {
+        route.via = points;
+        route.verified = false;
+        dirty = true;
+        mode = 'path';
+        draw();
+      };
+      controls.append(
+        h('p', { class: 'sub' }, '현재 위치  ·  ' + model.point.join(', ')),
+        btn(mode === 'pin' ? '위치 선택 취소' : '현재 위치 변경', {
+          kind: mode === 'pin' ? 'primary' : 'secondary',
+          onClick: () => edit('pin'),
+        }),
+        h('h2', null, '출구별 경로 · ' + entry.label),
+        choices,
+        h(
+          'div',
+          { class: 'way-buttons' },
+          btn('복도 따라 연결', {
+            kind: 'primary',
+            onClick: () => {
+              const via = maps.corridorVia(f, model, exit);
+              if (!via) return toast('도면에서 이어지는 복도를 찾지 못했습니다. 경유점을 직접 지정하세요.');
+              setVia(via);
+            },
+          }),
+          btn('경유점 초기화', { attrs: { disabled: empty }, onClick: () => setVia([]) }),
+          btn(mode === 'route' ? '그리기 완료' : '경유점 추가', {
+            kind: mode === 'route' ? 'primary' : 'secondary',
+            onClick: () => edit('route'),
+          }),
+          btn('한 점 지우기', { attrs: { disabled: empty }, onClick: () => setVia(route.via.slice(0, -1)) }),
+        ),
+        h('div', { class: 'way-review' }, h('label', null, verify, ' 출구 ' + (exit + 1) + '까지 현장 동선 확인 완료')),
+        h(
+          'p',
+          { class: 'hint' },
+          !clear
+            ? '벽이나 도면 경계, 겹친 점, 출구 진입 방향을 확인하세요. 경유점을 조정하면 다시 검사합니다.'
+            : '도면상 연결된 경로입니다. 현장에서 대조한 경로만 확인해 주세요. 변경한 경로는 다시 확인해야 합니다.',
+        ),
+        btn('기기에 적용', { kind: 'primary', icon: 'send', attrs: {disabled: needsPosition}, onClick: saveDevice }),
+      );
+      note =
+        mode === 'pin'
+          ? '지도에서 설치한 지점을 누르세요.'
+          : mode === 'route'
+            ? '이동 순서대로 복도가 꺾이는 점을 누르세요.'
+            : layer === 'edit'
+              ? '선택한 출구의 경로를 편집합니다. 빨간 구간은 방문객에게 표시되지 않습니다.'
+              : '복도와 출입문을 따르는 경로 초안입니다. 출구를 선택해 경유점을 확인하세요.';
+      summary = layer === 'edit'
+        ? '현재 위치 → ' + (empty ? '' : '경유점 ' + route.via.length + '곳 → ') + maps.exitName(f, exit)
+        : '출구 ' + f.exits.length + '곳 중 현장 확인 ' + f.exits.filter((_,i) => maps.confirmed(f,model,i)).length + '곳';
+      tag = layer !== 'edit' ? pill('전체 경로 미리보기', 'neutral')
+        : pill(clear && route.verified ? '현장 확인' : '미확인 · 미리보기', clear && route.verified ? 'success' : 'warn');
+    }
+    panel.replaceChildren(
+      h(
+        'section',
+        { class: 'card way-plan' },
+        h('div', { class: 'way-title' }, h('h2', null, raw.id + ' · ' + raw.name), tag),
+        h('p', null, note),
+        map,
+        h(
+          'div',
+          { class: 'way-title' },
+          h('span', { class: 'sub' }, summary + (dirty ? ' · 저장 전' : '')),
+          !common
+            ? btn(layer === 'edit' ? '전체 경로 보기' : '선택 경로 보기', {
+                size: 'sm',
+                onClick: () => {
+                  mode = layer === 'edit' ? 'all' : 'path';
+                  draw();
+                },
+              })
+            : null,
+        ),
+      ),
+      controls,
+    );
+  }
+  loadDevice(device);
+  draw();
+  status();
+}
+
 async function pageUpdates(main, ctx) {
   let releases = [];
   const statusBox = h('div');
   const listBox = h('div');
   const view = h('div', { class: 'page' },
-    pageHead('업데이트', '키오스크 화면(web)과 앱(app)의 새 버전을 올리고 배포해요.',
+    pageHead('온라인 업데이트', '선택한 기기에 새 버전을 전달하고 적용 결과를 확인합니다.',
       btn('새 버전 올리기', { kind: 'primary', icon: 'upload', onClick: () => uploadRelease(load) })),
     callout('info', ['화면(web) zip은 키오스크 앱 폴더의 ', h('code', null, 'windows\\pack-web.ps1'), '을 실행하면 만들어져요. ',
-      '앱(app) zip은 맨 위에 ', h('code', null, 'MapoKiosk.exe'), '가 있어야 하고 ', h('code', null, 'appsettings.json'), '은 넣지 않아요.']),
+      '앱 ZIP에는 단일 파일로 게시한 ', h('code', null, 'MapoKiosk.exe'), '만 넣으세요. ', h('code', null, 'appsettings.json'), '은 넣지 않아요.']),
     section('키오스크별 적용 상태', '키오스크가 배포 버전을 받아 적용하면 "적용됨"으로 바뀌어요.', statusBox),
     section('올린 버전', '올리기만 해서는 전달되지 않아요. 배포를 눌러야 키오스크가 받아 가요.', listBox));
 
@@ -2066,19 +2599,25 @@ async function pageUpdates(main, ctx) {
   }
   function latestFor(kioskId, kind) {
     const id = kioskId.toLowerCase();
-    return releases
-      .filter((r) => r.kind === kind && r.deployed && (!r.targets || r.targets.some((t) => t.toLowerCase() === id)))
-      .sort((a, b) => (parseTime(b.deployedAt) - parseTime(a.deployedAt)) || (parseTime(b.createdAt) - parseTime(a.createdAt)))[0];
+    return releases.filter(r=>r.kind===kind && r.deployed).flatMap(r=>
+      (r.rollouts?.length ? r.rollouts : [{seq:0,targets:r.targets}])
+      .filter(a=>!a.targets || a.targets.some(v=>v.toLowerCase()===id)).map(a=>({...r,seq:a.seq})))
+      .sort((a,b)=>b.seq-a.seq || parseTime(b.deployedAt)-parseTime(a.deployedAt))[0];
   }
   function versionCells(k, kind) {
     const cur = kind === 'web' ? k.webVersion : k.appVersion;
     const t = latestFor(k.kioskId, kind);
     if (!t) return [h('td', { class: 'mono' }, cur || '-'), h('td', { class: 'muted' }, '-'), h('td', null, pill('배포 없음', 'neutral'))];
     const applied = t.version === cur;
+    const report = k.updateStatus?.id===t.id && k.updateStatus.generation===t.seq ? k.updateStatus : null;
+    const status = applied ? pill('적용됨','success') : t.paused ? pill('중지됨','neutral') :
+      !isOnline(k) ? pill('오프라인','warn') : report?.state==='failed' ?
+        [pill('적용 실패','danger'),h('span',{class:'sub'},report.message)] :
+        pill(report?.message || (k.screen==='home'?'전달 대기':'이용 종료 대기'),'warn');
     return [
       h('td', { class: 'mono' }, cur || '-'),
       h('td', { class: 'mono' }, t.version),
-      h('td', null, applied ? pill('적용됨', 'success') : pill(isOnline(k) ? '대기 중' : '대기 중 · 오프라인', 'warn')),
+      h('td', null, status),
     ];
   }
   function drawStatus() {
@@ -2097,13 +2636,14 @@ async function pageUpdates(main, ctx) {
         versionCells(k, 'app')))))));
   }
   function deployText(r) {
+    if (r.paused) return pill('중지됨','warn');
     if (!r.deployed) return pill('배포 안 함', 'neutral');
     const who = r.targets ? targetsText(r.targets) : '모든 키오스크';
     return [pill(who, 'primary', false), h('span', { class: 'sub' }, fmtDateTime(r.deployedAt))];
   }
   function drawList() {
     if (!releases.length) {
-      listBox.replaceChildren(emptyState('update', '올린 버전이 없어요', '새 버전 zip을 올린 뒤 배포하면 키오스크가 30초 안에 받아서 적용해요.',
+      listBox.replaceChildren(emptyState('update', '올린 버전이 없어요', '새 버전 zip을 올린 뒤 배포하면 이용이 끝난 기기부터 적용됩니다.',
         btn('새 버전 올리기', { kind: 'primary', icon: 'upload', onClick: () => uploadRelease(load) })));
       return;
     }
@@ -2118,24 +2658,28 @@ async function pageUpdates(main, ctx) {
         h('td', null, h('span', { class: 'mono', title: r.sha256 }, `${r.sha256.slice(0, 12)}…`)),
         h('td', { class: 'nowrap' }, fmtDateTime(r.createdAt)),
         h('td', null, deployText(r)),
-        h('td', { class: 'act' }, btn('배포', { size: 'sm', icon: 'send', onClick: () => deployDialog(r) }))))))));
+        h('td', { class: 'act' }, btn(r.deployed?'다시 배포':'배포', { size: 'sm', icon: 'send', onClick: () => deployDialog(r) }),
+          r.deployed && !r.paused ? btn('중지',{size:'sm',onClick:async()=>{
+            if(!await confirmDialog({title:r.version+' 배포 중지',message:'새 전달을 중지합니다. 이미 받은 기기에는 영향을 주지 않습니다.',confirmText:'배포 중지'}))return;
+            try {await api('POST','/api/releases/'+enc(r.id)+'/pause',{});await load();} catch(e){toast(e.message);}
+          }}):null)))))));
   }
   function draw() { drawStatus(); drawList(); }
 
   function deployDialog(r) {
     const picker = targetsPicker(r.deployed && r.targets ? r.targets : [], { legend: '어느 키오스크에 배포할까요?', allLabel: '모든 키오스크', someLabel: '고른 키오스크만' });
     const note = r.deployed
-      ? callout('plain', r.targets ? '이미 배포한 버전이에요. 고른 키오스크가 더해지고, 이 버전이 가장 최근 배포가 돼요.' : '이미 모든 키오스크에 배포한 버전이에요. 다시 배포하면 이 버전이 가장 최근 배포가 돼요(예: 이전 버전으로 되돌리기).')
+      ? callout('plain','선택한 기기에서 이 버전으로 변경합니다. 이전 버전을 선택하면 해당 버전으로 돌아갑니다. 중지했던 버전은 기존 대상에 대한 전달도 재개됩니다.')
       : null;
     formDialog({
       title: `${KIND_LABEL[r.kind] || r.kind} ${r.version} 배포`,
-      desc: '배포하면 키오스크가 다음 접속 때(30초 안) 내려받아 적용해요.',
+      desc: '다음 연결부터 전달하며 처음 화면에서만 적용합니다.',
       submitText: '배포하기',
       body: [picker.el, note],
       onSubmit: async () => {
         const ids = picker.value();
         await api('POST', `/api/releases/${enc(r.id)}/deploy`, { kioskIds: ids.length ? ids : null });
-        toast(`${r.version} 버전을 배포했어요. 키오스크가 30초 안에 받아 가요.`);
+        toast(`${r.version} 버전을 배포했어요. 기기별 적용 상태를 확인하세요.`);
         await load();
       },
     });
@@ -2228,12 +2772,12 @@ async function pagePayments(main, ctx) {
   }
   const needPlatformCancel = (p) => p.status === 'cancelled' && p.platform;
   function draw() {
-    const live = list.filter((p) => !p.demo);
+    const live = list;
     const ok = live.filter((p) => p.status === 'approved'), cx = live.filter((p) => p.status === 'cancelled');
     const total = (a) => a.reduce((s, p) => s + (p.amount || 0), 0);
     sum.replaceChildren(
       h('div', { class: 'card', style: 'padding:16px' }, h('div', { class: 'sub' }, '결제 (취소 뺀 것)'), h('b', { style: 'font-size:22px' }, fmtWon(total(ok))), h('span', { class: 'sub' }, `${ok.length}건`)),
-      h('div', { class: 'card', style: 'padding:16px' }, h('div', { class: 'sub' }, '취소'), h('b', { style: 'font-size:22px' }, fmtWon(total(cx))), h('span', { class: 'sub' }, `${cx.length}건${list.length > live.length ? ` · 시연 결제 ${list.length - live.length}건은 합계에서 뺐어요` : ''}`)));
+      h('div', { class: 'card', style: 'padding:16px' }, h('div', { class: 'sub' }, '취소'), h('b', { style: 'font-size:22px' }, fmtWon(total(cx))), h('span', { class: 'sub' }, `${cx.length}건`)));
     const counts = { all: list.length, approved: list.filter((p) => p.status === 'approved').length, cancelled: list.filter((p) => p.status === 'cancelled').length, platform: list.filter(needPlatformCancel).length };
     seg.replaceChildren(...[['all', '전체'], ['approved', '결제됨'], ['cancelled', '취소됨'], ['platform', '통합플랫폼 취소 필요']].map(([k, label]) =>
       h('button', { type: 'button', 'aria-pressed': String(filter === k), onclick: () => { filter = k; draw(); } }, label, h('span', { class: 'n' }, counts[k] || 0))));
@@ -2248,7 +2792,7 @@ async function pagePayments(main, ctx) {
           h('td', { class: 'nowrap' }, fmtDateTime(p.approvedAt || p.receivedAt), p.cancelledAt ? h('span', { class: 'sub' }, `취소 ${fmtDateTime(p.cancelledAt)}`) : null),
           h('td', null, p.kioskName || p.kioskId, p.kioskName ? h('span', { class: 'sub' }, p.kioskId) : null),
           h('td', null, p.memberName || '-', p.memberId ? h('span', { class: 'sub mono' }, p.memberId) : null),
-          h('td', null, p.item || '-', h('span', { class: 'sub' }, [p.method, p.cardName, p.installment > 1 ? `할부 ${p.installment}개월` : '일시불', p.demo ? '시연' : ''].filter(Boolean).join(' · '))),
+          h('td', null, p.item || '-', h('span', { class: 'sub' }, [p.method, p.cardName, p.installment > 1 ? `할부 ${p.installment}개월` : '일시불'].filter(Boolean).join(' · '))),
           h('td', { class: 'num' }, h('b', null, fmtWon(p.amount))),
           h('td', { class: 'mono' }, p.approvalNo || '-', p.receiptNo ? h('span', { class: 'sub' }, `${p.platform ? '거래' : '접수'} ${p.receiptNo}`) : null),
           h('td', null, pill(label, tone),
@@ -2805,17 +3349,13 @@ async function pageSettings(main, ctx) {
     h('p', { class: 'muted' }, '키오스크 앱과 직원 알림 앱의 서버 주소 칸에 이 주소를 넣어 주세요.'),
     h('div', { class: 'addr' }, h('span', { class: 'code' }, addr),
       btn('복사', { size: 'sm', icon: 'copy', onClick: async () => toast(await copyText(addr) ? '주소를 복사했어요.' : '복사하지 못했어요. 직접 골라 복사해 주세요.', 'info') })),
-    isLocal
-      ? callout('warn', ['지금은 서버 PC 안에서(localhost) 열었어요. 다른 PC와 키오스크에서는 아래 주소 중 하나를 써 주세요.',
-        info.addresses?.length ? h('ul', { class: 'addr-list' }, info.addresses.map((a) => h('li', null, a))) : h('p', null, '이 PC의 네트워크 주소를 찾지 못했어요.')])
-      : (info.addresses?.length > 1 ? h('p', { class: 'hint' }, `이 서버 PC의 다른 주소: ${info.addresses.join(', ')}`) : null),
-    h('p', { class: 'hint' }, `방화벽에서 TCP ${info.port || location.port || 5300} 포트(인바운드)를 열어야 다른 PC에서 접속할 수 있어요.`));
+    isLocal ? callout('warn','이 주소는 관리 서버 PC에서만 사용할 수 있습니다. 다른 기기에는 HTTPS로 연결되는 관리 서버 주소를 입력하세요.') : null);
 
   const keyCard = h('section', { class: 'card card-pad' },
     h('h2', null, '기기 인증 키 (DeviceKey)'),
     h('p', null, 'DeviceKey는 관리 서버 폴더의 ', h('span', { class: 'code' }, 'appsettings.json'), '에 있어요. 키오스크와 직원 알림 앱은 이 값을 알아야 서버에 연결할 수 있어요.'),
     h('p', { class: 'muted' }, '바꾼 뒤에는 관리 서버를 다시 시작하고, 모든 키오스크와 직원 알림 앱에도 같은 값을 넣어 주세요. 보안을 위해 이 화면에는 값을 보여 주지 않아요.'),
-    info.deviceKeyIsDefault ? callout('danger', 'DeviceKey가 아직 처음 값(dev-device-key-change-me)이에요. 꼭 바꿔 주세요.') : callout('plain', 'DeviceKey를 처음 값에서 바꿨어요.', 'check'));
+    info.deviceKeyIsDefault ? callout('danger', '24자 이상의 새 기기 인증 키를 설정해 주세요.') : callout('plain', '기기 인증 키가 설정되어 있어요.', 'check'));
 
   const cur = input({ type: 'password', autocomplete: 'current-password', required: true });
   const next = input({ type: 'password', autocomplete: 'new-password', required: true, minlength: 8, maxlength: 128 });
