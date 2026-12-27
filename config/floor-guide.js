@@ -126,7 +126,7 @@
       const pageSize = () => (filter ? 3 : expanded ? 8 : 2);
       const root = h('div', { class: 'fg' });
       const detail = h('div', { class: 'fg-detail', 'aria-live': 'polite' });
-      const stage = h('div', { class: 'fg-stage' });
+      const stage = h('div', { class: 'fg-stage', tabindex: '-1' });
       const tools = h('div', { class: 'fg-controls' });
       const tabs = h('nav', { class: 'fg-tabs', 'aria-label': '층 선택' });
       const find = h('div', { class: 'fg-find' });
@@ -359,13 +359,21 @@
         names = true;
         draw(true);
       }
+      // The map and directory use the same operator overrides, including hidden photos.
+      function pickRoom(r) {
+        if (r.restricted) return;
+        const src = roomPhoto(r);
+        if (r.exitIndex >= 0 || !src) return choose(r, floor, !!filter);
+        const from = stage.contains(document.activeElement) ? document.activeElement : stage;
+        showPhoto(from, r, floor, src);
+      }
       function map(resetCamera) {
         stage.dataset.guide = mode;
         if (!unavailable && !scene) {
           try {
             scene = Naroo3D.create(stage, floors, {
               floor: select,
-              room: (r) => choose(r, floor, !!filter),
+              room: pickRoom,
               exit: (i) => showExit(i),
             });
           } catch (err) {
@@ -375,7 +383,7 @@
           }
         }
         if (unavailable) {
-          const svg = plan(floor, active, (r) => choose(r, floor, !!filter), zoom && !leg);
+          const svg = plan(floor, active, pickRoom, zoom && !leg);
           annotate(svg, floor, here, exit, (i) => showExit(i), mode);
           global.NarooWalk.paint(svg, leg, undefined, floor.box[2] / 750);
           fill(stage, [svg]);
@@ -652,8 +660,14 @@
         pager.querySelector('.fg-size')?.focus({ preventScroll: true });
       }
       let dismissPhoto = null;
-      function showPhoto(trigger, r, f, label, src) {
+      // The 3D map opens on pointerup. Don't send the subsequent synthetic click to the new dialog.
+      stage.addEventListener('touchend', (e) => {
+        if (dismissPhoto && e.cancelable) e.preventDefault();
+      }, { passive: false });
+      function showPhoto(trigger, r, f, src) {
         if (dismissPhoto || sheet) return;
+        pause();
+        const label = roomLabel(f, r);
         const { root, layer } = api.kiosk;
         const background = [...root.children].filter((el) => el !== layer && !el.inert);
         const close = button('닫기', () => dismissPhoto(), { class: 'kk-btn kk-btn--secondary' }, icon('close'), '닫기');
@@ -672,7 +686,12 @@
           'section',
           { class: 'fg-photo-dialog', role: 'dialog', 'aria-modal': 'true', 'aria-label': floorLabel(f.id) + ' ' + label + ' 사진' },
           h('h2', null, h('span', null, f.id), label),
-          h('img', { src, alt: label + ' 사진', draggable: 'false' }),
+          h('img', {
+            src,
+            alt: label + ' 사진',
+            draggable: 'false',
+            onerror: (e) => e.currentTarget.replaceWith(h('p', { role: 'status' }, '사진을 불러올 수 없습니다.')),
+          }),
           h('div', { class: 'kk-modal__actions' }, close, go),
         );
         const overlay = h('div', { class: 'kk-scrim fg-photo-overlay' }, dialog);
@@ -681,6 +700,9 @@
           background.forEach((el) => { el.inert = false; });
           dismissPhoto = null;
           if (restoreFocus) trigger.focus({ preventScroll: true });
+        };
+        dialog.onmousedown = (e) => {
+          if (!e.target.closest('button')) e.preventDefault();
         };
         overlay.onclick = (e) => {
           if (e.target === overlay) dismissPhoto();
@@ -715,7 +737,7 @@
         if (!src) return row;
         const open = button(
           label + ' 사진 크게 보기',
-          () => showPhoto(open, r, f, label, src),
+          () => showPhoto(open, r, f, src),
           { class: 'fg-photo-open', 'aria-haspopup': 'dialog' },
           h('img', { class: 'fg-room-photo', src, alt: label + ' 사진', draggable: 'false', onerror: () => open.remove() }),
           icon('expand'),
