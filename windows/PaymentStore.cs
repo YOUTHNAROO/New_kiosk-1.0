@@ -55,6 +55,7 @@ public sealed class PaymentStore
             if (i["voucher"] is JsonObject && (string?)i["status"] == "approved" &&
                 (bool?)i["platformSaved"] == false && (bool?)i["cancelPending"] != true && VoucherProof.FromRecord(i).Valid)
                 copy["canVerifyVoucher"] = true;
+            if ((string?)i["voucher"]?["source"] == NativeZeroPay.Source) copy["scanOnRefund"] = true;
             copy.Remove("nice"); copy.Remove("voucher");
             if (copy["receipt"]?["card"] is JsonObject card) card.Remove("terminalId");
             if (copy["receipt"]?["cards"] is JsonArray cards)
@@ -129,12 +130,14 @@ public sealed class PaymentStore
         }
     }
 
-    public void MarkCancelled(string id)
+    public void MarkCancelled(string id, JsonObject? nativeReceipt = null)
     {
         lock (gate)
         {
             var it = items.FirstOrDefault(i => (string?)i["id"] == id);
             if (it == null) return;
+            if (nativeReceipt != null && it["voucher"] is JsonObject voucher &&
+                (string?)voucher["source"] == NativeZeroPay.Source) voucher["refund"] = nativeReceipt.DeepClone();
             it["status"] = "cancelled";
             it["cancelPending"] = false;
             it["cancelledAt"] = DateTimeOffset.Now.ToString("o");

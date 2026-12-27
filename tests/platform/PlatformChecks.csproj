@@ -6,6 +6,8 @@
     <Nullable>enable</Nullable>
   </PropertyGroup>
   <ItemGroup>
+    <Compile Include="../../nice-bridge/ZeroPayFrame.cs" Link="ZeroPayFrame.cs" />
+    <Compile Include="../../windows/NativeZeroPay.cs" Link="NativeZeroPay.cs" />
     <Compile Include="../../nice-bridge/NativeFrame.cs" Link="NativeFrame.cs" />
     <Compile Include="../../windows/YouthPlatform.cs" Link="YouthPlatform.cs" />
     <Compile Include="../../windows/KioskConfig.cs" Link="KioskConfig.cs" />

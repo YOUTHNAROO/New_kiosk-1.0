@@ -5,7 +5,10 @@ namespace MapoKiosk;
 public sealed record PaymentResult(bool Approved, string? ApprovalNo, string? Message, JsonObject? Detail = null, bool Uncertain = false);
 public sealed record TestResult(bool Ok, string Message);
 
-public sealed record CancelResult(bool Cancelled, string? Message, bool Uncertain = false);
+public sealed record CancelResult(bool Cancelled, string? Message, bool Uncertain = false)
+{
+    internal JsonObject? NativeReceipt { get; init; }
+}
 
 
 public sealed record PaymentRoute(string Method, string Label, VoucherTerminal? Voucher = null, string LocalTerminal = "")

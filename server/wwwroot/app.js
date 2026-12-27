@@ -823,7 +823,7 @@ const DEFAULT_SETTINGS = {
     cultureSplit: false, cultureTerminalId: '', clearCultureTerminalId: false, cultureTerminalRegistered: false,
     localCard: false, localTerminalId: '', clearLocalTerminalId: false, localTerminalRegistered: false,
     seoulPay: {enabled:false, merchant:'', dealType:'', port:8091, paired:false},
-    zeroPay: {enabled:false, merchant:'', dealType:'', port:8092, paired:false}
+    zeroPayReader: 'agent', zeroPay: {enabled:false, merchant:'', dealType:'', port:8092, paired:false}
   },
   // 예전 목적별 freeMinutes는 기본값에 넣지 않음 (있으면 그대로 두고 화면에만 안 보임)
   parking: { mode: 'off', apiUrl: '', apiKey: '', memberMinutes: 120, showImage: true, feeText: '무료 시간이 지나면 10분마다 500원이 붙어요.' },
@@ -1528,13 +1528,15 @@ function editKioskSettings(id) {
     const toggle = switchBox(label + ' 모바일 상품권', base.card[id].enabled, {name:prefix+'enabled'});
     const dealType = txt(prefix+'dealType', {maxlength:12, pattern:'[A-Z0-9]{1,12}', placeholder:'짐어스 확인 후 입력'});
     const merchant = txt(prefix+'merchant', {maxlength:40, pattern:'[A-Za-z0-9_\\-]{1,40}', placeholder:'계약한 가맹점 ID'});
+    const source = id === 'zeroPay' ? sel('card.zeroPayReader', [['agent', '외부 결제 에이전트'], ['reader', 'NICE DLL · 리더기'], ['pad', 'NICE DLL · 서명패드']]) : null;
     const port = num(prefix+'port', {min:1024, max:65535});
     const fields = h('div', {class:'grid2', style:'margin-top:12px'},
+      source ? field('제로페이 승인·취소 방식', source, {span:true, hint:'DLL 방식은 기존 NICE 장치로 결제 코드를 읽습니다. 별도 짐어스 수납 연결이 확인되어야 합니다.'}) : null,
       field(label+' 가맹점 ID', merchant), field('로컬 에이전트 포트', port, {hint:'키오스크 PC의 127.0.0.1로만 연결합니다.'}),
       field('통합플랫폼 수납 구분', dealType, {span:true, hint:'짐어스 전표의 승인 구분을 입력하세요. 비워 두면 방문객에게 이 수단이 표시되지 않습니다.'}));
     const row = h('div', {style:'margin-top:16px'}, toggle.el,
       h('p', {class:'hint'}, base.card[id].paired ? '기기 연결 키 등록됨. 결제 전에 스캐너와 수납 연결을 확인합니다.' : '키오스크 관리자에서 이 서비스의 연결 키를 등록하고 연결을 확인하세요.'), fields);
-    return {id, toggle, merchant, dealType, port, fields, row};
+    return {id, toggle, merchant, dealType, port, fields, row, source};
   });
   const regional = fieldset('지역화폐', localCard.el,
     h('p', {class:'hint'}, 'NICE로 수납 가능한 가맹점만 켜세요. 카드 종류는 자동 판별하지 않습니다.'), localFields,
@@ -1621,6 +1623,11 @@ function editKioskSettings(id) {
       p.fields.hidden = !p.toggle.input.checked;
       p.merchant.disabled = p.dealType.disabled = p.port.disabled = niceFields.hidden || p.fields.hidden;
       p.merchant.required = !p.merchant.disabled;
+      if (p.source) {
+        p.source.disabled = p.merchant.disabled;
+        p.source.setCustomValidity(!p.source.disabled && cardMode.value !== 'niceDll' && p.source.value !== 'agent'
+          ? '제로페이 직접 연결은 카드 결제기에서 NICE 원본 DLL을 선택하세요.' : '');
+      }
     }
     cultureId.disabled = niceFields.hidden || clearId.input.checked;
     cardFields.forEach((el) => { el.disabled = cardMode.value !== 'agent'; });
@@ -1638,7 +1645,7 @@ function editKioskSettings(id) {
     cardReaderSerial.forEach((el) => { el.disabled = cardReaderMode.value !== 'reader' || cardReaderInput.value !== 'serial'; });
     staffFields.forEach((el) => { el.disabled = !staffOn.input.checked; });
   };
-  [printerOn.input, printerConn, cardMode, clearId.input, clearLocal.input, localCard.input, ...providers.map(p=>p.toggle.input), vanSel, parkMode, memberMode, groupMode, guardOn.input, cardReaderMode, cardReaderInput, staffOn.input].forEach((el) => el.addEventListener('change', sync));
+  [printerOn.input, printerConn, cardMode, clearId.input, clearLocal.input, localCard.input, ...providers.map(p=>p.toggle.input), ...providers.map(p=>p.source).filter(Boolean), vanSel, parkMode, memberMode, groupMode, guardOn.input, cardReaderMode, cardReaderInput, staffOn.input].forEach((el) => el.addEventListener('change', sync));
   guardAge.addEventListener('input', sync);
   maxAge.addEventListener('input', sync);
   sync();
@@ -1782,6 +1789,10 @@ function editKioskSettings(id) {
       for (const p of providers) {
         if (p.merchant.disabled) out.card[p.id] = {...base.card[p.id], enabled:false};
         delete out.card[p.id].key;
+      }
+      if (out.card.zeroPay.enabled && cardMode.value !== 'niceDll' && out.card.zeroPayReader !== 'agent') {
+        toast('카드 결제기를 NICE 원본 DLL 방식으로 설정해 주세요.', 'error');
+        return;
       }
       delete out.wayfinding;
       out.kiosk.id = k.kioskId;
@@ -2833,6 +2844,7 @@ async function pagePayments(main, ctx) {
     list = r;
     draw();
   }
+  const unconfirmed = (p) => p.status === 'approved' && p.platform && p.platformSaved === false;
   const needPlatformCancel = (p) => p.status === 'cancelled' && p.platform;
   function draw() {
     const live = list;
@@ -2841,10 +2853,10 @@ async function pagePayments(main, ctx) {
     sum.replaceChildren(
       h('div', { class: 'card', style: 'padding:16px' }, h('div', { class: 'sub' }, '결제 (취소 뺀 것)'), h('b', { style: 'font-size:22px' }, fmtWon(total(ok))), h('span', { class: 'sub' }, `${ok.length}건`)),
       h('div', { class: 'card', style: 'padding:16px' }, h('div', { class: 'sub' }, '취소'), h('b', { style: 'font-size:22px' }, fmtWon(total(cx))), h('span', { class: 'sub' }, `${cx.length}건`)));
-    const counts = { all: list.length, approved: list.filter((p) => p.status === 'approved').length, cancelled: list.filter((p) => p.status === 'cancelled').length, platform: list.filter(needPlatformCancel).length };
-    seg.replaceChildren(...[['all', '전체'], ['approved', '결제됨'], ['cancelled', '취소됨'], ['platform', '통합플랫폼 취소 필요']].map(([k, label]) =>
+    const counts = { all: list.length, approved: list.filter((p) => p.status === 'approved').length, cancelled: list.filter((p) => p.status === 'cancelled').length, unconfirmed: list.filter(unconfirmed).length, platform: list.filter(needPlatformCancel).length };
+    seg.replaceChildren(...[['all', '전체'], ['approved', '결제됨'], ['cancelled', '취소됨'], ['unconfirmed', '수납 미확인'], ['platform', '통합플랫폼 취소 필요']].map(([k, label]) =>
       h('button', { type: 'button', 'aria-pressed': String(filter === k), onclick: () => { filter = k; draw(); } }, label, h('span', { class: 'n' }, counts[k] || 0))));
-    const rows = filter === 'all' ? list : filter === 'platform' ? list.filter(needPlatformCancel) : list.filter((p) => p.status === filter);
+    const rows = filter === 'all' ? list : filter === 'unconfirmed' ? list.filter(unconfirmed) : filter === 'platform' ? list.filter(needPlatformCancel) : list.filter((p) => p.status === filter);
     if (!rows.length) { box.replaceChildren(emptyState('pay', '결제가 없어요', '고른 기간·상태에 해당하는 결제가 없어요.')); return; }
     box.replaceChildren(h('div', { class: 'table-wrap' }, h('table', { class: 'table' },
       h('caption', { class: 'sr' }, '결제 목록'),
@@ -2859,7 +2871,8 @@ async function pagePayments(main, ctx) {
           h('td', { class: 'num' }, h('b', null, fmtWon(p.amount))),
           h('td', { class: 'mono' }, p.approvalNo || '-', p.receiptNo ? h('span', { class: 'sub' }, `${p.platform ? '거래' : '접수'} ${p.receiptNo}`) : null),
           h('td', null, pill(label, tone),
-            p.platform && p.platformSaved === false ? h('span', { class: 'sub' }, '통합플랫폼 수납 미확인') : null,
+            unconfirmed(p) ? h('span', { class: 'sub' }, '통합플랫폼 수납 미확인 · 재결제 금지') :
+              p.status === 'approved' && p.platform && p.platformSaved === true ? h('span', {class:'sub'}, '통합플랫폼 수납 확인') : null,
             needPlatformCancel(p) ? h('span', { class: 'sub' }, '짐어스 관리 프로그램에서 등록 취소') : p.memberSync === 'failed' ? h('span', { class: 'sub' }, '회원 시스템 반영 실패') : null));
       })))));
   }

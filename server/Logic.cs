@@ -122,6 +122,11 @@ public static partial class KioskLogic
             return "VCAT 통신 속도를 확인해 주세요.";
         bool nice = J.Str(J.At(b, "card", "mode")) is "niceDll" or "niceVcat";
         if (J.At(b, "card", "cultureSplit") is { } use && !IsBool(use)) return "문화비 결제 사용 여부를 확인해 주세요.";
+        if (J.At(b, "card", "zeroPayReader") is { } zReader &&
+            (J.Str(zReader) is not ("agent" or "reader" or "pad") ||
+             J.Str(zReader) != "agent" && J.At(b, "card", "zeroPay", "enabled")?.GetValueKind() == JsonValueKind.True &&
+             J.Str(J.At(b, "card", "mode")) != "niceDll"))
+            return "제로페이 직접 연결은 NICE 원본 DLL 방식에서만 사용할 수 있습니다.";
         if (J.At(b, "card", "localCard") is { } local && !IsBool(local)) return "지역화폐 카드 설정을 확인해 주세요.";
         foreach (var provider in VoucherProviders)
         {

@@ -183,6 +183,7 @@ public sealed class KioskConfig
         public bool LocalTerminalRegistered { get; set; }
         public bool ClearLocalTerminalId { get; set; }
         public VoucherPart SeoulPay { get; set; } = new();
+        public string ZeroPayReader { get; set; } = "agent";
         public VoucherPart ZeroPay { get; set; } = new() { Port = 8092 };
         public VoucherPart Provider(string id) => id switch
         {
@@ -315,6 +316,9 @@ public sealed class KioskConfig
             if (!string.IsNullOrEmpty(part.Key) && !VoucherTerminal.ValidKey(part.Key))
                 return "상품권 연결 키는 64자리 16진수입니다.";
         }
+        if (Card.ZeroPayReader is not ("agent" or "reader" or "pad") ||
+            Card.ZeroPay.Enabled && Card.ZeroPayReader != "agent" && Card.Mode != "niceDll")
+            return "제로페이 직접 연결은 NICE 원본 DLL 방식에서만 사용할 수 있습니다.";
         if (!string.IsNullOrEmpty(Card.SeoulPay.DealType) && Card.SeoulPay.DealType == Card.ZeroPay.DealType)
             return "서울Pay+와 제로페이의 수납 구분을 구별할 수 없습니다.";
         if (Card.ClearLocalTerminalId || !string.IsNullOrEmpty(Card.LocalTerminalId) &&

@@ -52,14 +52,25 @@ internal static class Program
         catch { return 18; }
     }
 
+    static int Invoke(IntPtr proc, byte[] send, byte[] reply)
+    {
+        var execute = Marshal.GetDelegateForFunctionPointer<NiceVcat>(proc);
+        var src = GCHandle.Alloc(send, GCHandleType.Pinned);
+        var dst = GCHandle.Alloc(reply, GCHandleType.Pinned);
+        try { return execute(src.AddrOfPinnedObject(), dst.AddrOfPinnedObject()); }
+        finally { dst.Free(); src.Free(); }
+    }
+
     static int Run(string path, string request)
     {
         try
         {
+            bool direct = ZeroPayFrame.Parse(request, out var zero);
+            bool probe = request == ZeroPayFrame.Probe;
             if (path.Length > 1024 || path.Length < 4 || path[1] != ':' || path[2] != '\\' ||
                 !string.Equals(Path.GetFileName(path), "NVCAT.dll", StringComparison.OrdinalIgnoreCase) ||
                 new DriveInfo(path.Substring(0,3)).DriveType != DriveType.Fixed || request.Length > 192 ||
-                (request != "" && !NativeFrame.Valid(request))) return 12;
+                (request != "" && !direct && !probe && !NativeFrame.Valid(request))) return 12;
             using var file = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read);
             using var sha = SHA256.Create();
             if (file.Length != 1972224 || BitConverter.ToString(sha.ComputeHash(file)).Replace("-", "").ToLowerInvariant() != Supported) return 13;
@@ -74,6 +85,19 @@ internal static class Program
             if (!gate.WaitOne(0)) return 16;
             try
             {
+                if (direct || probe)
+                {
+                    var scan = GetProcAddress(library, "REQ_BARCODE");
+                    var pay = GetProcAddress(library, "NICEVCATB");
+                    if (scan == IntPtr.Zero || pay == IntPtr.Zero) return 15;
+                    string result = probe ? "READY" : zero.Execute(
+                        (type, code) => Invoke(scan, type, code), (packet, response) => Invoke(pay, packet, response));
+                    var data = Encoding.ASCII.GetBytes(result);
+                    using var reply = new BinaryWriter(Console.OpenStandardOutput());
+                    reply.Write(data.Length);
+                    reply.Write(data);
+                    return 0;
+                }
                 var execute = Marshal.GetDelegateForFunctionPointer<NiceVcat>(proc);
                 var send = new byte[65536];
                 var receive = new byte[65536];

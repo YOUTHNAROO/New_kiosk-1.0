@@ -70,6 +70,7 @@ with sync_playwright() as p:
   page.locator(f'[name="card.{name}.enabled"]').evaluate("el => el.click()")
   page.locator(f'[name="card.{name}.dealType"]').fill('TESTA' if name=='seoulPay' else 'TESTB')
   page.locator(f'[name="card.{name}.merchant"]').fill('test-point-'+name)
+ page.locator('[name="card.zeroPayReader"]').select_option('pad')
  assert page.locator('[name="card.seoulPay.port"]').input_value()=='8091'
  assert page.locator('[name="card.vatPolicy"]').input_value()=='server'
  assert page.locator('[name="card.van"]').input_value()=='NICE'
@@ -81,6 +82,7 @@ with sync_playwright() as p:
  assert heartbeat()['settings']['member']['platform']['limitRetake'] is False
  saved=heartbeat()['settings']
  assert saved['card']['mode']=='niceDll' and saved['card']['cultureSplit'] is True and saved['card']['van']=='NICE' and saved['card']['readerBaud']==9600
+ assert saved['card']['zeroPayReader']=='pad'
  assert saved['card']['seoulPay']['dealType']=='TESTA' and saved['card']['zeroPay']['dealType']=='TESTB'
  assert saved['card']['cultureTerminalId']=='TESTTEST02' and saved['card']['localCard'] and saved['card']['seoulPay']['enabled'] and saved['card']['zeroPay']['merchant']=='test-point-zeroPay'
  assert saved['card']['localTerminalId']=='TESTTEST03' and 'TESTTEST03' not in response.value.text()
@@ -94,6 +96,7 @@ with sync_playwright() as p:
  assert reset['clearCultureTerminalId'] and not reset['cultureTerminalId']
  assert saved['screen']['idleSeconds']==20 and saved['screen']['resultSeconds']==3
  for bad in [{'localTerminalId':'testtest02','cultureTerminalId':'TESTTEST02'},{'localTerminalId':'0000000000'},{'cultureTerminalId':'0000000000'},{'cultureTerminalId':'abc'},{'cultureTerminalId':'TESTTEST02','clearCultureTerminalId':True},
+             {'zeroPayReader':'bogus'},{'zeroPayReader':'reader','mode':'niceVcat','van':'NICE','zeroPay':{'enabled':True,'merchant':'test'}},
              {'seoulPay':{'dealType':'TEST'},'zeroPay':{'dealType':'TEST'}},{'seoulPay':{'dealType':1}},{'seoulPay':{'dealType':'D1'}},{'zeroPay':{'dealType':'ZC'}},{'zeroPay':{'dealType':'!' }},{'seoulPay':{'enabled':True}},{'zeroPay':{'port':80}},{'seoulPay':{'port':8081.2}},{'zeroPay':{'merchant':'//host'}},{'seoulPay':{'key':'local-only'}},{'localCard':1},{'cultureSplit':'yes'}, {'mode':'niceDll','van':'KICC'}, {'vatPolicy':'guess'}, {'readerPort':'COM0'}, {'mode':'niceVcat','van':'KICC'}]:
   assert a.put('/api/kiosks/QA-1/settings',data={'card':bad}).status==400
  assert a.put('/api/kiosks/QA-1/settings',data={
@@ -219,13 +222,34 @@ with sync_playwright() as p:
  package=os.environ.get('KIOSK_APP_PACKAGE')
  if package:
   payload=Path(package).read_bytes()
-  res=a.post('/api/releases',multipart={'kind':'app','version':'1.5.5','file':{'name':'app.zip','mimeType':'application/zip','buffer':payload}},timeout=100000)
+  res=a.post('/api/releases',multipart={'kind':'app','version':'1.5.6','file':{'name':'app.zip','mimeType':'application/zip','buffer':payload}},timeout=100000)
   assert res.ok, res.text()[:200]
   app=res.json()
   deploy(app,['QA-2'])
   assert not any(x['kind']=='app' for x in heartbeat()['updates'])
   assert any(x['kind']=='app' and x['sha256']==hashlib.sha256(payload).hexdigest() for x in heartbeat('QA-2')['updates'])
   print('Windows application ZIP and target selection OK')
+ def sync_payment(status,saved):
+  assert a.post('/api/kiosk/payments',headers={'X-Device-Key':key},data={
+   'kioskId':'QA-1','localId':'voucher','platform':True,'platformSaved':saved,'method':'제로페이','memberId':'UNIT',
+   'amount':12000,'status':status,'item':'검증 강좌','receiptNo':'RECEIPT-UNIT'
+  }).ok
+ sync_payment('approved',False)
+ page.goto('/#/payments',wait_until='domcontentloaded')
+ page.locator('button').filter(has_text='수납 미확인').click(timeout=5000)
+ page.get_by_text('통합플랫폼 수납 미확인 · 재결제 금지',exact=True).wait_for(timeout=5000)
+ assert page.locator('tbody tr').count()==1
+ sync_payment('approved',True)
+ page.reload()
+ page.get_by_text('통합플랫폼 수납 확인',exact=True).wait_for(timeout=5000)
+ page.locator('button').filter(has_text='수납 미확인').click()
+ assert page.locator('tbody tr').count()==0
+ sync_payment('cancelled',True)
+ page.reload()
+ page.locator('button').filter(has_text='통합플랫폼 취소 필요').click(timeout=5000)
+ page.get_by_text('짐어스 관리 프로그램에서 등록 취소',exact=True).wait_for(timeout=5000)
+ assert page.get_by_text('통합플랫폼 수납 확인',exact=True).count()==0
+ print('Operator member settlement, unconfirmed and outstanding cancellation categories OK')
  assert not errors,errors
  print('zip, target isolation, pause, resume, SHA256 and apply status OK')
  b.close()

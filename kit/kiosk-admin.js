@@ -93,6 +93,9 @@
         const prefix = 'card.' + id + '.', showIf = s => s.card[id].enabled;
         return [
           { key: prefix+'enabled', label, type: 'toggle', help: '모바일 상품권 · 스캐너와 수납 에이전트 연결을 확인한 뒤 표시합니다.' },
+          ...(id === 'zeroPay' ? [{ key:'card.zeroPayReader', label:'제로페이 승인·취소 방식', type:'choice', showIf,
+            options:[['agent','외부 에이전트'],['reader','NICE 리더기'],['pad','NICE 서명패드']],
+            help:'NICE 기기는 원본 DLL과 짐어스 전용 수납 연결이 모두 필요합니다.' }] : []),
           { key: prefix+'merchant', label: label+' 가맹점 ID', type: 'text', digits: 40, kbd: 'en', showIf },
           { key: prefix+'dealType', label: label+' 수납 구분', type: 'text', digits: 12, kbd: 'en', showIf,
             help: '짐어스 전표의 승인 구분을 입력하세요. 비워 두면 방문객에게 이 수단이 표시되지 않습니다.' },
@@ -147,6 +150,7 @@
       if (p.key && (!/^[0-9a-fA-F]{64}$/.test(p.key) || /^0+$/.test(p.key))) return ['regional', label + ' 연결 키는 64자리 16진수입니다.'];
       if (!Number.isInteger(p.port) || p.port < 1024 || p.port > 65535) return ['regional', label + ' 포트는 1024부터 65535까지 입력해 주세요.'];
     }
+    if (s.card.zeroPay.enabled && s.card.zeroPayReader !== 'agent' && s.card.mode !== 'niceDll') return ['regional', '제로페이 직접 연결은 NICE 원본 DLL 방식에서만 사용할 수 있습니다.'];
     if (s.card.seoulPay.dealType && s.card.seoulPay.dealType === s.card.zeroPay.dealType) return ['regional', '서울Pay+와 제로페이의 수납 구분을 구별할 수 없습니다.'];
     if (s.card.clearLocalTerminalId) s.card.localTerminalId = '';
     if (s.card.localTerminalId && (!/^[a-zA-Z0-9]{10}$/.test(s.card.localTerminalId) || s.card.localTerminalId === '0000000000')) return ['regional', '지역화폐 단말기 번호는 영문·숫자 10자리로 입력해 주세요.'];
@@ -722,10 +726,10 @@
       };
       const cancel = async (p) => {
         const ok = await kiosk.confirm({ title: `${won(p.amount)} 결제를 취소할까요?`, message: `${p.item} · 승인번호 ${p.approvalNo}. `
-          + (providers.some(([id]) => id === p.paymentMethod) ? '원승인 상품권의 결제를 취소합니다. ' : '결제기에서 카드를 넣으라고 나오면 결제한 카드를 넣어 주세요. ')
+          + (p.scanOnRefund ? '원승인 때 사용한 제로페이 결제 수단을 준비하고 단말기에서 코드를 다시 읽어 주세요. ' : providers.some(([id]) => id === p.paymentMethod) ? '원승인 상품권의 결제를 취소합니다. ' : '결제기에서 카드를 넣으라고 나오면 결제한 카드를 넣어 주세요. ')
           + (p.split ? '선택한 승인 한 건만 취소합니다. 같은 거래번호의 다른 승인도 확인하세요. ' : '') + (p.platform ? `결제 승인만 취소돼요. 통합플랫폼 수강 등록(거래번호 ${p.receiptNo || '-'})은 짐어스 관리 프로그램에서 따로 취소해 주세요.` : '취소하면 회원관리 시스템에도 알려요.'), okLabel: '결제 취소', cancelLabel: '닫기' });
         if (!ok) return;
-        try { const r = await kiosk.busy(store.cancelPayment(p.id), '결제를 취소하는 중'); kiosk.toast((r && r.message) || '결제를 취소했어요.'); }
+        try { const r = await kiosk.busy(store.cancelPayment(p.id), p.scanOnRefund ? '원결제 수단의 코드를 NICE 스캐너에 보여 주세요.' : '결제를 취소하는 중'); kiosk.toast((r && r.message) || '결제를 취소했어요.'); }
         catch (e) { kiosk.toast(e.message || '결제를 취소하지 못했어요.'); }
         payments = null; render();
       };
@@ -749,7 +753,8 @@
             h('span', null, h('span', { class: 'kka-pill kka-pill--' + st[1] }, st[0]),
               p.status === 'cancelled' && SYNC[p.memberSync] ? h('span', { class: 'kka-pill kka-pill--' + SYNC[p.memberSync][1] }, SYNC[p.memberSync][0]) : null),
             h('p', null, [fmtTime(p.approvedAt), p.memberName, p.method, p.installment > 1 ? `할부 ${p.installment}개월` : null, `승인번호 ${p.approvalNo}`,
-              p.receiptNo ? `${p.platform ? '거래번호' : '접수번호'} ${p.receiptNo}` : null, p.platform && p.platformSaved === false ? '통합플랫폼 수납 미확인 · 재결제 금지' : null,
+              p.receiptNo ? `${p.platform ? '거래번호' : '접수번호'} ${p.receiptNo}` : null, p.platform && p.status === 'approved' && p.platformSaved === false ? '통합플랫폼 수납 미확인 · 재결제 금지' : null,
+              p.platform && p.status === 'approved' && p.platformSaved === true ? '통합플랫폼 수납 확인' : null,
               p.cancelledAt ? `취소 ${fmtTime(p.cancelledAt)}` : null, p.memberSyncMessage && (p.memberSync === 'failed' || p.memberSync === 'manual') ? p.memberSyncMessage : null].filter(Boolean).join(' · ')),
             h('div', { class: 'kka-actions', style: 'grid-column: 1 / -1' },
               p.canVerifyVoucher && KK.native?.available ? h('button', { class: 'kk-btn kk-btn--secondary', onclick: () => verifyVoucher(p) }, icon('refresh'), '수납 전표 재조회') : null,

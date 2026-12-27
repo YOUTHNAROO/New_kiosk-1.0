@@ -48,7 +48,7 @@
         cultureSplit: false, cultureTerminalId: '', clearCultureTerminalId: false, cultureTerminalRegistered: false,
         localCard: false, localTerminalId: '', clearLocalTerminalId: false, localTerminalRegistered: false,
         seoulPay: {enabled:false, merchant:'', dealType:'', port:8091, paired:false},
-        zeroPay: {enabled:false, merchant:'', dealType:'', port:8092, paired:false}
+        zeroPayReader: 'agent', zeroPay: {enabled:false, merchant:'', dealType:'', port:8092, paired:false}
       },
       parking: { mode: 'off', apiUrl: '', apiKey: '', memberMinutes: 120, showImage: true, feeText: '무료 시간이 지나면 10분마다 500원이 붙어요.' },
       staffCall: { enabled: true, url: '', message: '키오스크에서 직원을 호출했어요' },

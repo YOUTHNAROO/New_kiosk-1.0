@@ -282,6 +282,91 @@ var zeroRoute = PaymentRoute.Choose(pc, "zeroPay", 0) with { Voucher = zero };
 Check((bool?)(await Regional(zeroRoute, one))["printed"] == true && (string?)record["voucher"]?["provider"] == "zeroPay" &&
     (await zero.CancelAsync(record, ct)).Cancelled, "separate ZeroPay approval and cancellation");
 await Reject(() => terminal.CancelAsync(record, ct));
+// The actual x86 reader/transaction code runs here against byte buffers only.
+const string originalZero = "000012345678";
+const string scanMarker = "ONLY_IN_SCANNER";
+string zeroFault = "";
+int scans = 0, vanCalls = 0;
+var directPackets = new List<string[]>();
+var native = new NativeZeroPay((cmd, _) =>
+{
+    if (cmd == "ZRP?") return Task.FromResult("READY"u8.ToArray());
+    Check(ZeroPayFrame.Parse(cmd, out var frame), "allowlisted ZeroPay command");
+    byte[]? code = null, req = null, resp = null;
+    var result = frame.Execute((type, buf) => {
+        scans++; code = buf;
+        Check(type.SequenceEqual("2\0"u8.ToArray()), "signature pad selected");
+        System.Text.Encoding.ASCII.GetBytes(zeroFault == "badScan" ? "INJECT\x1c" : scanMarker).CopyTo(buf, 0);
+        return zeroFault == "noScan" ? -6 : 1;
+    }, (packet, buffer) => {
+        vanCalls++; req = packet; resp = buffer;
+        var fields = System.Text.Encoding.ASCII.GetString(packet, 0, Array.IndexOf(packet, (byte)0)).Split('\x1c');
+        directPackets.Add(fields);
+        Check(fields.Length == 26 && fields[25] == "" && fields[2] == "L" && fields[6] == "00" && fields[7] == "" &&
+            fields[9] == "TESTTEST01" && fields[12] == scanMarker && fields[16].Length == 20 && fields[19] == "ZRP", "dedicated sample layout");
+        bool refund = fields[1] == "P3";
+        Check(refund ? fields[0] == "0520" && fields[8] == "261020" && fields[21] == originalZero :
+            fields[0] == "0300" && fields[1] == "P1" && fields[8] == "" && fields[21] == "", "original and refund fields");
+        var reply = new string[31];
+        reply[0] = refund ? "0530" : "0310"; reply[1] = fields[1]; reply[2] = "0000";
+        reply[3] = fields[3]; reply[4] = fields[4]; reply[5] = "0"; reply[6] = "00";
+        reply[7] = originalZero; reply[8] = "261020105556"; reply[14] = fields[9];
+        reply[16] = scanMarker; reply[17] = scanMarker; reply[19] = fields[16]; reply[29] = fields[3];
+        if (int.TryParse(zeroFault, out int index)) reply[index] = "bad";
+        if (zeroFault == "decline") reply[2] = "1234";
+        System.Text.Encoding.ASCII.GetBytes(string.Join('\x1c', reply)).CopyTo(buffer, 0);
+        return zeroFault == "ambiguous" ? -8 : 1;
+    });
+    Check(!result.Contains(scanMarker) && new[]{code,req,resp}.All(b=>b == null || b.All(v=>v==0)), "no raw data in IPC or buffers");
+    return Task.FromResult(System.Text.Encoding.ASCII.GetBytes(result));
+});
+pc.Card.ZeroPayReader = "pad";
+var zrp = new VoucherTerminal(pc, "zeroPay", voucherHttp) { Direct = native };
+var dllRoute = zeroRoute with { Voucher = zrp };
+Check(!zrp.Owns(record["voucher"]!.AsObject()), "cannot cancel legacy approvals through DLL");
+terminalApi.Fault = "legacy";
+Check(!(await zrp.CheckAsync(ct)).Ok && !(await zrp.ApproveAsync("TEST",12000,side,ct)).Approved && scans == 0,
+    "no DLL authorization with unverified posting capability");
+terminalApi.Fault = "";
+Check((await zrp.CheckAsync(ct)).Ok && !(await zrp.ApproveAsync("TEST",12000,side with { Terminal = "TESTTEST09" },ct)).Approved && scans == 0,
+    "no DLL authorization with wrong Gymus terminal");
+api.VoucherNumber = originalZero;
+Check((await zrp.CheckAsync(ct)).Ok && (bool?)(await Regional(dllRoute, one))["saved"] == true &&
+    api.Count("Insert_Save_Data_Multi") == 1 && api.Count("CF_Receipt_Print") == 1 &&
+    api.Count("approval_insert") == 0 && api.Count("Update_Save_Data") == 0 &&
+    terminalApi.Actions.SequenceEqual(["finalize"]) && vanCalls == 1 && !record.ToJsonString().Contains(scanMarker), "Gymus verifies native ZeroPay without secondary payment");
+Check(!(await zrp.ApproveAsync("TEST", 12000, side, ct)).Approved && vanCalls == 1, "preflight consumed once");
+Check(await zrp.CanCancelAsync(record["voucher"]!.AsObject(), ct), "native refund readiness");
+var refunded = await zrp.CancelAsync(record, ct);
+Check(refunded.Cancelled && (string?)refunded.NativeReceipt?["approvalNo"] == originalZero &&
+    terminalApi.Actions.SequenceEqual(["finalize"]) && vanCalls == 2 && directPackets[0][16] != directPackets[1][16], "one original-linked DLL refund");
+Check((await zrp.CheckAsync(ct)).Ok, "native preflight");
+api.SlipFault = "member_code";
+Check((bool?)(await Regional(dllRoute, one))["reconcile"] == true, "wrong member keeps native voucher unposted");
+api.SlipFault = "";
+api.Calls.Clear();
+Check(await splitClient.ConfirmVoucherAsync(record,ct) && api.Calls.SequenceEqual(["CF_Receipt_Print"]) && vanCalls == 3, "native recovery never repeats payment");
+pc.Card.ZeroPayReader = "agent";
+Check(!zero.Owns(record["voucher"]!.AsObject()), "never forward native refund to external agent");
+api.VoucherNumber = "A1";
+foreach (var bad in new[]{"badScan", "noScan", "decline", "ambiguous", "0","1","2","3","4","5","6","7","8","14","19","29"})
+{
+    int before = vanCalls;
+    zeroFault = bad;
+    var outcome = await native.RequestAsync("pad",side,12000,ct);
+    Check(!outcome.Approved && outcome.Uncertain == (bad is not ("badScan" or "noScan" or "decline")) &&
+        vanCalls - before == (bad is "badScan" or "noScan" ? 0 : 1), "native fault " + bad);
+}
+zeroFault = "";
+Check((await native.RequestAsync("pad", side with {Exempt = 1000},12000,ct)).Approved &&
+    directPackets.Last()[13] == "1000" && directPackets.Last()[4] == "1091", "native exempt and VAT");
+await Reject(()=>native.RequestAsync("pad",side,12000,ct,originalZero,""));
+await Reject(()=>native.RequestAsync("pad",side with {Culture = true},12000,ct));
+foreach(var invalid in new[]{"ZRP|1|0|0|0", "ZRP|3|12000|0|0|TESTTEST01|12345678901234567890||",
+    "ZRP|1|100|99|10|TESTTEST01|12345678901234567890||", "ZRP|1|100|0|0|TESTTEST01|12345678901234567890|261020|1234",
+    "ZRP|1|100|0|0|TESTTEST01|12345678901234567890|261020|", "ZRP|1|100|0|0|TESTTEST01|12345678901234567890||\x1c"})
+    Check(!ZeroPayFrame.Parse(invalid, out _), "reject malformed native operation");
+Console.WriteLine("ZeroPay reader, dedicated purchase and refund, reconciliation, wrong member, no barcode leakage or second approval OK");
 api.Deal = "TESTA";
 await Regional(method, one);
 terminalApi.Fault = "wrongDate";
@@ -454,6 +539,7 @@ sealed class Handler : HttpMessageHandler
     public string Special = "";
     public int Deduction;
     public string Deal = "TESTA";
+    public string VoucherNumber = "A1";
     public string SlipFault = "";
     public int From = 20, To = 25, Holiday;
     public string Time = "", Fault = "";
@@ -491,7 +577,7 @@ sealed class Handler : HttpMessageHandler
         if (op == "CF_Receipt_Print" && Fault == "voucher")
         {
             var line = new JsonObject { ["trs_no"] = "202610200001", ["member_code"] = "M", ["receive_amount"] = "12000", ["vat_amount"] = "1091" };
-            var slip = new JsonObject { ["deal_type"] = Deal, ["approval_no"] = "A1", ["approval_amount"] = "12000",
+            var slip = new JsonObject { ["deal_type"] = Deal, ["approval_no"] = VoucherNumber, ["approval_amount"] = "12000",
                 ["approval_date"] = "261020", ["approval_time"] = "105556" };
             if (line.ContainsKey(SlipFault)) line[SlipFault] = "0";
             if (slip.ContainsKey(SlipFault)) slip[SlipFault] = "0";
@@ -560,7 +646,12 @@ sealed class VoucherHandler(string key) : HttpMessageHandler
         if (Fault == "deal") j["dealType"] = "D1";
         if (Fault == "cancelOnly") j["status"] = "cancelOnly";
         j["scanner"] = Fault != "cancelOnly"; j["platform"] = true; j["cancel"] = true;
-        j["approvalNo"] = "A1"; j["transactionId"] = "PRIVATE";
+        if ((string?)j["approvalSource"] == "niceZeroPay")
+        {
+            if (action is not ("health" or "finalize")) throw new Exception("unexpected second VAN transaction");
+            j["postingOnly"] = Fault != "legacy"; j["terminalId"] = "TESTTEST01";
+        }
+        else { j["approvalNo"] = "A1"; j["transactionId"] = "PRIVATE"; }
         j["approvedAt"] = "20261020105556";
         if (Fault is "provider" or "method" or "nonce" or "merchant") j[Fault] = "unexpected";
         if (Fault is "amount" or "vat") j[Fault] = 42;

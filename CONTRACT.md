@@ -94,6 +94,7 @@
 - `card.cultureTerminalId` 및 `card.localTerminalId`는 NICE 전용 TID입니다. 미입력은 유지합니다. 명시적인 삭제는 각각 `clearCultureTerminalId`와 `clearLocalTerminalId`를 사용합니다. 화면과 기기 보고에는 `cultureTerminalRegistered` 및 `localTerminalRegistered`만 공개합니다.
 - `card.localCard`, `card.seoulPay.enabled`, `card.zeroPay.enabled`는 각각 기본 false입니다. 서비스별 `merchant`는 영문·숫자·밑줄·하이픈 1~40자, `port`는 로컬 1024~65535입니다. `key`는 로컬 관리자만 입력하며 공개 상태는 `paired`입니다. 연결 확인용 `device.test`의 대상은 `seoulPay`와 `zeroPay`입니다.
 - `platform.retakeQuote`의 첫 항목은 `paymentMethods` 배열도 제공합니다. `platform.retakePay`는 화면이 선택한 `paymentMethod`를 `card`, `local`, `seoulPay`, `zeroPay` 중에서 검증합니다. 임의 표시명을 승인 근거로 사용하지 않습니다. 두 상품권의 [로컬 에이전트 요청과 응답](docs/지역화폐.md)은 기기별로 인증합니다.
+- `card.zeroPayReader`는 기본값 `agent`, NICE 리더기 `reader`, 서명패드 `pad` 중 하나입니다. 직접 연결은 `niceDll`에서만 사용합니다. [직접 연결과 수납 전용 요청](docs/지역화폐.md)에 따라 `health`와 `finalize`만 외부로 위임합니다. 바코드 원문을 웹 화면이나 수납 프로그램에 전달하지 않습니다.
 - `card.seoulPay.dealType`과 `card.zeroPay.dealType`은 전표 대조용 문자열입니다. 비어 있으면 해당 승인 수단을 표시하지 않습니다. [연결 확인 및 원승인 대조 조건](docs/지역화폐.md)을 참조하세요.
 - `payment.list`에서 원승인 정보가 있고 재조회 가능한 건만 `canVerifyVoucher`를 제공합니다. `payment.verifyVoucher`는 관리자 인증 후 기기 내 결제 `id`만 받습니다. 서버에 `CF_Receipt_Print` 조회만 요청합니다. 연결 장애나 인증 만료 시 공통 조회 로직이 한 차례 더 시도할 수 있습니다. 일치하는 경우 취소 진행 여부와 원본 변경을 다시 확인하고 `platformSaved`를 true로 저장합니다.
 - 일반과 지역화폐 실물 카드는 NICE 원승인 정보로 취소합니다. 상품권은 원결제사, 가맹점, 기기, 센터, 거래번호와 승인 정보를 사용합니다. 원격 결제 목록에 연동 프로그램의 거래 참조 ID를 전송하지 않습니다.
@@ -132,7 +133,7 @@
 ```json
 {
   "kioskId": "KIOSK-01", "name": "1층 로비 키오스크", "location": "1층 로비",
-  "appVersion": "1.5.5", "webVersion": "bundled",
+  "appVersion": "1.5.6", "webVersion": "bundled",
   "screen": "home", "uptimeSec": 3600, "updateStatus": null,
   "devices": { "printer": "ok", "card": "off", "parking": "off" },
   "settings": { "...KioskSettings, 비밀값은 빈 문자열": "" }

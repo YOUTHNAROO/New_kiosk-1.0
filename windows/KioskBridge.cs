@@ -225,7 +225,7 @@ public sealed class KioskBridge(MainForm form, CoreWebView2 core, KioskSettings 
                 finally { if (!form.IsDisposed && (voucher != null || terminal is NiceVcat)) form.TopMost = top; }
                 if (!cr.Uncertain && !cr.Cancelled) payments.Set(pid, new JsonObject { ["cancelPending"] = false });
                 if (!cr.Cancelled) throw new KioskException(cr.Message ?? "결제를 취소하지 못했어요.");
-                payments.MarkCancelled((string?)p["id"] ?? "");
+                payments.MarkCancelled(pid, cr.NativeReceipt);
                 Log.Info("관리자 화면에서 결제 취소 완료");
                 // 취소전표: 결제 때 영수증이 남아 있으면 같은 내용으로, 없으면 결제 기록으로
                 var cr2 = ((bool?)p["split"] == true ? null : p["receipt"]?.DeepClone() as JsonObject) ?? new JsonObject
