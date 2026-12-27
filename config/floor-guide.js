@@ -126,7 +126,7 @@
       let journey = null,
         leg = null,
         timer = 0;
-      let expanded = false, anchor = 0;
+      let expanded = false, anchor = 0, exitReturn = null;
       const pageSize = () => (filter ? 3 : expanded ? 8 : 2);
       const root = h('div', { class: 'fg' });
       const detail = h('div', { class: 'fg-detail', 'aria-live': 'polite' });
@@ -155,6 +155,7 @@
         pause();
         journey = leg = null;
         mode = '';
+        exitReturn = null;
         exit = -1;
         active = null;
         zoom = false;
@@ -331,7 +332,10 @@
       }
       function showExit(i, f = floor) {
         if ((all || journey) && i < 0) f = origin;
+        // 출구를 바꿔 보는 동안에도 안내를 시작한 목록 위치를 보존한다.
+        const previous = mode ? exitReturn : !all && !journey ? { floor, page, expanded, anchor, filter } : null;
         clear();
+        exitReturn = previous;
         floor = f;
         exit = i;
         mode = 'paths';
@@ -339,7 +343,9 @@
         draw();
       }
       function closeGuide() {
+        const previous = exitReturn;
         clear();
+        if (previous?.floor === floor) ({ page, expanded, anchor, filter } = previous);
         draw(true);
       }
       function reset() {

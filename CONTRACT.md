@@ -157,7 +157,7 @@
 ```json
 {
   "kioskId": "KIOSK-01", "name": "1층 로비 키오스크", "location": "1층 로비",
-  "appVersion": "1.6.1", "webVersion": "bundled",
+  "appVersion": "1.6.2", "webVersion": "bundled",
   "screen": "home", "uptimeSec": 3600, "updateStatus": null,
   "devices": { "printer": "ok", "card": "off", "signature": "off", "parking": "off" },
   "settings": { "...KioskSettings, 비밀값은 빈 문자열": "" }

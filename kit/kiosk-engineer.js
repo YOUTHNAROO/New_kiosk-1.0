@@ -73,10 +73,22 @@
 
   /* ---- 2. 키오스크 기능 테스트 ------------------------------------------- */
   function overlay(env, cls, build) {
-    const el = h('div', { class: 'kke-overlay ' + cls });
-    const close = () => el.remove();
+    // 설정 창 안에서 입력과 자동 로그아웃을 함께 관리한다.
+    const el = h('div', { class: 'kke-overlay ' + cls, tabindex: '-1' });
+    const opener = document.activeElement;
+    const background = [...env.root.children].filter((node) => !node.inert);
+    const close = () => {
+      el.remove();
+      background.forEach((node) => { node.inert = false; });
+      opener?.focus({ preventScroll: true });
+    };
     build(el, close);
-    env.kiosk.layer.append(el);
+    el.addEventListener('keydown', (e) => {
+      if (e.key === 'Escape') { e.preventDefault(); close(); }
+    });
+    background.forEach((node) => { node.inert = true; });
+    env.root.append(el);
+    (el.querySelector('button') || el).focus({ preventScroll: true });
     return el;
   }
   function touchTest(env) {
@@ -105,6 +117,9 @@
       const tag = h('span', { class: 'kke-color__tag' });
       const paint = () => { el.style.background = COLORS[i][0]; tag.textContent = `${COLORS[i][1]} (${i + 1}/${COLORS.length}) · 화면을 누르면 다음 색 · 마지막 다음은 닫기`; };
       el.addEventListener('click', () => { i += 1; if (i >= COLORS.length) close(); else paint(); });
+      el.addEventListener('keydown', (e) => {
+        if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); if (!e.repeat) el.click(); }
+      });
       el.append(tag); paint();
     });
   }
@@ -139,7 +154,13 @@
         ['시각', new Date().toLocaleString('ko-KR')],
       ])),
       card(label('메뉴 열어 보기'), help('엔지니어 설정을 닫고 그 메뉴를 바로 열어요.'),
-        h('div', { class: 'kka-actions' }, k.services.map((s) => btn(`${s.label}${s.hidden ? ' (꺼짐)' : ''}`, () => { env.finish(); setTimeout(() => k.open(s.id), 50); }, 'ghost')))),
+        h('div', { class: 'kka-actions' }, k.services.map((s) => btn(
+          s.label + (s.hidden ? ' (꺼짐)' : ''),
+          () => {
+            if (s.hidden) return env.render();
+            env.finish();
+            setTimeout(() => k.open(s.id), 50);
+          }, 'ghost', { disabled: s.hidden })))),
       card(label('글자판 시험'), help('아래 칸을 누르면 관리자·엔지니어 설정에서 쓰는 글자판이 떠요 (한글·영문·숫자/기호).'),
         h('input', { class: 'kka-input', type: 'text', placeholder: '여기를 눌러 글자판 시험', 'aria-label': '글자판 시험' })));
   }

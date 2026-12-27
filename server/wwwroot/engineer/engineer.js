@@ -383,6 +383,15 @@ function renderShell() {
     h('a', { class: 'brand', href: '#/files', 'aria-label': '엔지니어 포털 — 처음으로' }, logoImg('brand-logo'), h('span', { class: 'brand-sub' }, '엔지니어 포털')),
     nav,
     h('div', { class: 'sidebar-foot' }, btn('로그아웃', { kind: 'ghost', icon: 'logout', onClick: logout })));
+  // 현재 메뉴를 다시 누르면 hashchange가 발생하지 않는다.
+  sidebar.addEventListener('click', (e) => {
+    const link = e.target.closest('a[href^="#/"]');
+    if (link?.hash === location.hash && $('#shell')?.classList.contains('nav-open')) {
+      e.preventDefault();
+      toggleNav(false);
+      $('#main')?.focus({ preventScroll: true });
+    }
+  });
   const menuBtn = h('button', { class: 'icon-btn plain', type: 'button', id: 'menu-btn', 'aria-label': '메뉴 열기', 'aria-controls': 'sidebar', 'aria-expanded': 'false', onclick: () => toggleNav() }, icon('menu'));
   $('#app').replaceChildren(h('div', { class: 'shell', id: 'shell' },
     sidebar,

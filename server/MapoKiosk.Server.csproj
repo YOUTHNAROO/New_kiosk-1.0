@@ -9,7 +9,7 @@
     <ImplicitUsings>enable</ImplicitUsings>
     <AssemblyName>MapoKiosk.Server</AssemblyName>
     <RootNamespace>MapoKiosk.Server</RootNamespace>
-    <Version>1.6.1</Version>
+    <Version>1.6.2</Version>
     <Product>시립마포청소년센터 키오스크 관리 서버</Product>
     <SatelliteResourceLanguages>ko</SatelliteResourceLanguages>
     <DefaultItemExcludes>$(DefaultItemExcludes);dist\**;data\**</DefaultItemExcludes>

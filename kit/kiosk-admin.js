@@ -837,7 +837,7 @@
 
     // 엔지니어 도구(kiosk-engineer.js)에 넘기는 값
     const env = {
-      kiosk, store, R, h, icon, ui, eng, staff, state: engState, results, fmtTime, clone,
+      root, kiosk, store, R, h, icon, ui, eng, staff, state: engState, results, fmtTime, clone,
       get form() { return form; }, set form(v) { form = v; },
       get saved() { return saved; },
       render, chrome, openPad, closePad, openKbd, closeKbd, numInput: (...a) => numInput(...a), testRow: (t) => testRow(t),

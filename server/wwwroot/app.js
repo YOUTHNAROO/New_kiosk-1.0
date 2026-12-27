@@ -630,6 +630,15 @@ function renderShell() {
     h('div', { class: 'sidebar-foot' },
       h('div', { class: 'live', id: 'live', 'data-state': 'connecting' }, h('span', { class: 'live-dot', 'aria-hidden': 'true' }), h('span', { id: 'live-text' }, '실시간 연결 중…')),
       btn('로그아웃', { kind: 'ghost', icon: 'logout', onClick: logout })));
+  // 현재 메뉴를 다시 누르면 hashchange가 발생하지 않는다.
+  sidebar.addEventListener('click', (e) => {
+    const link = e.target.closest('a[href^="#/"]');
+    if (link?.hash === location.hash && $('#shell')?.classList.contains('nav-open')) {
+      e.preventDefault();
+      toggleNav(false);
+      $('#main')?.focus({ preventScroll: true });
+    }
+  });
   const menuBtn = h('button', { class: 'icon-btn plain', type: 'button', id: 'menu-btn', 'aria-label': '메뉴 열기', 'aria-controls': 'sidebar', 'aria-expanded': 'false', onclick: () => toggleNav() }, icon('menu'));
   const topbar = h('header', { class: 'topbar' }, menuBtn, logoImg('brand-logo'),
     h('a', { class: 'icon-btn plain topbar-bell', href: '#/staff-calls', 'aria-label': '직원 호출' }, icon('bell'), h('span', { class: 'count-badge', id: 'top-badge', hidden: true })));

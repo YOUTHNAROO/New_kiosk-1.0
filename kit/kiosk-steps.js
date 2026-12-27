@@ -338,18 +338,28 @@
         sync();
         if (step.autoNext && !multi) setTimeout(() => api.next(), 220);
       };
+      let left = false;
+      api.onLeave(() => { left = true; });
       const draw = (arr) => {
+        if (left) return;
         opts = arr || [];
-        if (!opts.length) { list.replaceChildren(h('div', { class: 'kk-empty' }, val(step.empty, ctx) || '선택할 수 있는 항목이 없어요.')); api.setNextEnabled(!!step.optional); return; }
-        if (!multi && selected != null && !opts.some((o) => key(o) === key(selected))) { selected = null; api.set(f, null); }
-        // preselectSingle: 고를 게 하나뿐이면 미리 골라 둠 (그래도 '다음'은 직접 누름)
-        if (step.preselectSingle && opts.length === 1 && (multi ? !(selected || []).length : selected == null)) {
+        const views = opts.map((o) => step.view ? step.view(o, ctx) : typeof o === 'object' ? o : { title: String(o) });
+        // 이전 단계에서 돌아오면 최신 목록에 남아 있고 선택 가능한 항목만 복원한다.
+        const available = new Map();
+        opts.forEach((o, i) => { if (!views[i].disabled) available.set(key(o), o); });
+        if (selected != null) {
+          selected = multi ? selected.filter((o) => available.has(key(o))).map((o) => available.get(key(o)))
+            : available.get(key(selected)) ?? null;
+          api.set(f, selected);
+        }
+        if (!opts.length) { list.replaceChildren(h('div', { class: 'kk-empty' }, val(step.empty, ctx) || '선택할 수 있는 항목이 없어요.')); sync(); return; }
+        if (step.preselectSingle && opts.length === 1 && !views[0].disabled && (multi ? !selected?.length : selected == null)) {
           selected = multi ? [opts[0]] : opts[0];
           api.set(f, selected);
         }
-        list.replaceChildren(...opts.map((o) => {
-          const v = step.view ? step.view(o, ctx) : typeof o === 'object' ? o : { title: String(o) };
-          return h('button', { class: 'kk-option', role: multi ? 'checkbox' : 'radio', 'aria-checked': String(isSel(o)), 'aria-disabled': v.disabled ? 'true' : null, onclick: () => pick(o) },
+        list.replaceChildren(...opts.map((o, i) => {
+          const v = views[i];
+          return h('button', { class: 'kk-option', role: multi ? 'checkbox' : 'radio', 'aria-checked': String(isSel(o)), disabled: !!v.disabled, 'aria-disabled': v.disabled ? 'true' : null, onclick: () => { if (!v.disabled) pick(o); } },
             // image: 사진(예: 입차 사진)이 있으면 아이콘 대신 사진
             v.image ? h('img', { class: 'kk-option__img', src: v.image, alt: v.imageAlt || '', draggable: 'false' })
               : v.icon ? h('span', { class: 'kk-option__icon', html: KK.icons[v.icon] || v.icon }) : null,
