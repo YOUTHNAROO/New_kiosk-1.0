@@ -28,3 +28,9 @@ REST_*.txt
 NVCAT.dll
 kiosk-settings.json
 payments.json
+
+# Google 접수 설정과 사본 배포용 개인 파일
+.clasp.json
+.clasprc.json
+comma-copy.key
+integrations.json

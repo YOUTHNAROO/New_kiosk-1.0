@@ -58,6 +58,40 @@ assert.equal(locked,false);
 assert.ok(tabs['통합 방명록'].rows[1][0].includes('SORTN'));
 console.log('Comma: fixed columns, token, check without append, batch, retry, timestamp, escaped values, layout change OK');
 
+// The separately generated verification deployment accepts only its own key and fixed copy.
+function checkCopy() {
+  const {buildCopy} = require('../개발도구/comma-copy.cjs');
+  const crypto = require('node:crypto');
+  const newId = () => crypto.randomBytes(32).toString('base64url');
+  const source = newId(), clone = newId(), secret = crypto.randomBytes(48).toString('base64url');
+  assert.throws(()=>buildCopy(source,source,secret));
+  assert.throws(()=>buildCopy(source,"bad'copy",secret));
+  assert.throws(()=>buildCopy(source,clone,''));
+  const {script,manifest} = buildCopy(source,clone,secret);
+  assert.ok(!script.includes(source) && !script.includes(secret));
+  assert.deepEqual(manifest.oauthScopes,['https://www.googleapis.com/auth/spreadsheets']);
+  let opens=0;
+  const copy = vm.createContext({
+    SpreadsheetApp:{openById:id=>{ assert.equal(id,clone); opens++; return book; },flush(){}},
+    LockService:api.LockService, ContentService:api.ContentService,
+    Utilities:{DigestAlgorithm:{SHA_256:'sha256'},Charset:{UTF_8:'utf8'},
+      computeDigest:(alg,text)=>Array.from(new Int8Array(crypto.createHash(alg).update(text).digest()))}
+  });
+  vm.runInContext(script,copy);
+  const send = (t,fields) => copy.doPost({postData:{contents:JSON.stringify({token:t,...fields})}});
+  assert.equal(send('x'.repeat(64),{action:'check'}).ok,false);
+  assert.equal(opens,0);
+  assert.equal(copy.verifyCopy(),'OK');
+  assert.equal(send(secret,{action:'check',id:source}).checked,true);
+  const packet = {action:'append',header,rows:[row.map((x,i)=>i===9?'QA-2/CM-02':x)],id:source};
+  assert.equal(send(secret,packet).appended,1);
+  assert.equal(send(secret,packet).appended,0);
+  assert.equal(input.length,3);
+  assert.equal(raw.length,1);
+  console.log('Comma copy: fixed destination, key check before read, form preserved, append and replay OK');
+}
+checkCopy();
+
 // Drive the same review handler and WebView adapter the kiosk uses. Lose only the first acknowledgement.
 async function checkClientRetry() {
   const packets = [];
