@@ -428,7 +428,13 @@
         rows: (c) => [['이름', memberName(c)], ['확인 방법', viaLabel(c)], ['날짜', `오늘 ${todayLabel()}`], ['운영 시간', '화–일 10:00–21:00']],
         nextLabel: '입장하기', busyLabel: (c) => (wroteToday(c) ? '입장 정보를 확인하는 중' : '방명록을 남기는 중'),
         onNext: async (c, a) => {
-          if (!wroteToday(c) && !c.data.entry) c.data.entry = await a.commaGuestbook(guestbookEntry(c));
+          if (!wroteToday(c) && !c.data.entry) {
+            // A lost native acknowledgement must reuse the same application on retry.
+            if (!c.data.commaSubmission) c.data.commaSubmission = {
+              localId: 'CM-' + crypto.randomUUID(), createdAt: new Date().toISOString()
+            };
+            c.data.entry = await a.commaGuestbook({ ...guestbookEntry(c), ...c.data.commaSubmission });
+          }
           if (platformMember(c) && platformWrite()) c.data.spaceEntry = await Promise.resolve(a.commaEnter({ member: c.member, space: '01' })).catch((e) => { console.warn('[콤마] 통합플랫폼 입장 기록 실패', e); return null; });
         },
       },

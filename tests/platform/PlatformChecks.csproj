@@ -14,6 +14,8 @@
     <Compile Include="../../windows/GymusSettings.cs" Link="GymusSettings.cs" />
     <Compile Include="../../windows/PaperStatus.cs" Link="PaperStatus.cs" />
     <Compile Include="../../windows/EnrollmentCancel.cs" Link="EnrollmentCancel.cs" />
+    <InternalsVisibleTo Include="CancellationChecks" />
+    <Compile Include="../../windows/GuestbookStore.cs" Link="GuestbookStore.cs" />
     <Compile Include="../../windows/PaymentStore.cs" Link="PaymentStore.cs" />
     <Compile Include="../../windows/PaymentContracts.cs" Link="PaymentContracts.cs" />
     <Compile Include="../../windows/NiceDll.cs" Link="NiceDll.cs" />

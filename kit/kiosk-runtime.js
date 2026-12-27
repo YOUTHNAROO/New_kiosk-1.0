@@ -319,9 +319,8 @@
       if (!savedToPlatform && receipt?.ok !== true) return unavailable();
       return r;
     };
-    a.commaGuestbook = async ({ key, ...entry }) => {
-      const localId = 'CM-' + crypto.randomUUID();
-      const saved = await viaApp('guestbook.submit', { ...entry, localId, createdAt: new Date().toISOString() });
+    a.commaGuestbook = async ({ key, localId = 'CM-' + crypto.randomUUID(), createdAt = new Date().toISOString(), ...entry }) => {
+      const saved = await viaApp('guestbook.submit', { ...entry, localId, createdAt });
       if (saved?.ok !== true) return unavailable();
       return { no: localId, at: localIso(new Date()).slice(11) };
     };

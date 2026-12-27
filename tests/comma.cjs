@@ -1,6 +1,6 @@
 // Exercise the deployed Apps Script with an in-memory spreadsheet. Never reach Google or send applicant data.
 const fs = require('node:fs'), vm = require('node:vm'), assert = require('node:assert/strict');
-const token = require('node:crypto').randomBytes(32).toString('hex');
+const token = process.env.COMMA_UNIT_KEY || require('node:crypto').randomBytes(32).toString('hex');
 const raw = [['타임스탬프','이름','성별','나이','생년월일\n예시','연락처 ☎','🍀콤마에서 시간을 보낼 때','📒콤마에 있었으면','❤️콤마DAY에서']];
 const sheet = (rows=[]) => ({
   rows, getLastRow:()=>rows.length, getMaxRows:()=>5000,
@@ -28,6 +28,13 @@ const api=vm.createContext({
 vm.runInContext(fs.readFileSync('server/google-sheets/Code.gs','utf8'),api);
 api.setupComma();api.setupComma();
 const input=tabs['콤마 키오스크'].rows;
+if (process.argv.includes('--pipe')) {
+  require('node:readline').createInterface({ input: process.stdin }).on('line', line => {
+    const result = line === 'get' ? api.doGet() : api.doPost({postData:{contents:line}});
+    process.stdout.write(JSON.stringify({result, rows:input.length-1}) + '\n');
+  });
+  return;
+}
 const header=input[0];
 const post=body=>api.doPost({postData:{contents:JSON.stringify({token,action:'append',header,...body})}});
 assert.equal(api.doGet().version,3);
@@ -50,3 +57,47 @@ raw[0][3]=original;
 assert.equal(locked,false);
 assert.ok(tabs['통합 방명록'].rows[1][0].includes('SORTN'));
 console.log('Comma: fixed columns, token, check without append, batch, retry, timestamp, escaped values, layout change OK');
+
+// Drive the same review handler and WebView adapter the kiosk uses. Lose only the first acknowledgement.
+async function checkClientRetry() {
+  const packets = [];
+  const native = {
+    available:true, on(){},
+    async call(command, body) {
+      if (command === 'settings.get') return {server:{url:'https://localhost'}, serverConfigured:true};
+      if (command !== 'guestbook.submit') return;
+      packets.push(body);
+      if (packets.length === 1) throw new Error('lost acknowledgement');
+      return {ok:true};
+    }
+  };
+  const page = vm.createContext({
+    crypto:require('node:crypto').webcrypto, console, setInterval(){},
+    KioskKit:{native,create:config=>({...config, on(){}, state:{screen:'home'}})}
+  });
+  page.window = page;
+  for (const file of ['config/youth-center.js','kit/kiosk-runtime.js'])
+    vm.runInContext(fs.readFileSync(file,'utf8'),page);
+  const kiosk = await page.KioskRuntime.boot(page.YOUTH_CENTER);
+  const step = kiosk.services.find(s=>s.id==='comma').steps.find(s=>s.type==='review' && s.label==='입장');
+  const visit = () => ({data:{use:{id:'comma'}}, member:{name:'시험',key:'internal'}});
+  const c = visit();
+  const confirm = () => step.onNext(c,kiosk.adapter);
+  await assert.rejects(confirm(),/lost acknowledgement/);
+  await confirm();
+  await confirm();
+  assert.equal(packets.length,2);
+  assert.match(packets[0].localId,/^CM-[a-f0-9-]{36}$/i);
+  assert.equal(c.data.entry.no,packets[0].localId);
+  assert.ok(Number.isFinite(Date.parse(packets[0].createdAt)));
+  assert.equal('key' in packets[0],false);
+  assert.deepEqual(packets[0],packets[1]);
+  await step.onNext(visit(),kiosk.adapter);
+  assert.notEqual(packets[2].localId,packets[0].localId);
+  const known = visit();
+  known.member.guestbookToday = true;
+  await step.onNext(known,kiosk.adapter);
+  assert.equal(packets.length,3);
+  console.log('Comma: UI to native retry keeps request ID and timestamp, new visit and same-day checks OK');
+}
+checkClientRetry().catch(error=>{console.error(error);process.exitCode=1;});

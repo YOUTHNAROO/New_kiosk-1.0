@@ -289,7 +289,7 @@
     return h('div', { class: 'kk-stack' },
       card(label('보낼 기록'), q === null ? help('불러오는 중…') : !q.ok ? errBox(q.e) : dl([
         ['환불 신청', `${v.refunds ? v.refunds.total : '-'}건 · 서버로 아직 안 간 것 ${v.refunds ? v.refunds.unsent : '-'}건`],
-        ['콤마 방명록', `${v.guestbook ? v.guestbook.total : '-'}건 · 서버로 아직 안 간 것 ${v.guestbook ? v.guestbook.unsent : '-'}건`],
+        ['콤마 방명록', v.guestbook?.unreadable ? '접수 중지 · 방명록 파일 복구 후 앱을 다시 시작하세요' : `${v.guestbook ? v.guestbook.total : '-'}건 · 서버로 아직 안 간 것 ${v.guestbook ? v.guestbook.unsent : '-'}건`],
         ['카드 결제 기록', `${v.payments ? v.payments.total : '-'}건 (승인 ${v.payments ? v.payments.approved : '-'}건)`],
         ['광고', `${v.ads == null ? '-' : v.ads}개 저장됨`], ['설정 revision', env.saved.revision], ['관리 서버', v.server], ['데이터 폴더', v.dataDir],
       ]),

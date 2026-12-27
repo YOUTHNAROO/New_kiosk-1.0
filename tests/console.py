@@ -319,7 +319,7 @@ with sync_playwright() as p:
  package=os.environ.get('KIOSK_APP_PACKAGE')
  if package:
   payload=Path(package).read_bytes()
-  res=a.post('/api/releases',multipart={'kind':'app','version':'1.6.4','file':{'name':'app.zip','mimeType':'application/zip','buffer':payload}},timeout=100000)
+  res=a.post('/api/releases',multipart={'kind':'app','version':'1.6.5','file':{'name':'app.zip','mimeType':'application/zip','buffer':payload}},timeout=100000)
   assert res.ok, res.text()[:200]
   app=res.json()
   deploy(app,['QA-2'])

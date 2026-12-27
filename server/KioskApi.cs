@@ -31,7 +31,7 @@ public static class KioskApi
         g.MapPost("/staff-calls", CreateStaffCall);
         g.MapPost("/refunds", CreateRefund);
         PaymentsApi.MapKiosk(g); // 결제·취소 기록 (관리 웹 '결제 현황')
-        g.MapPost("/guestbook", GuestbookApi.Create);
+        GuestbookApi.MapKiosk(g);
         EngineerApi.MapKiosk(g); // 배포 버전 목록, 엔지니어 파일 목록·내려받기
         LogsApi.MapKiosk(g); // 키오스크 로그 올리기 (uploadLogs 명령)
 

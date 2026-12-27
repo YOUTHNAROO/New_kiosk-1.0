@@ -5,7 +5,7 @@
     <PlatformTarget>x86</PlatformTarget>
     <AssemblyName>MapoKiosk.NiceBridge32</AssemblyName>
     <LangVersion>latest</LangVersion>
-    <Version>1.6.4</Version>
+    <Version>1.6.5</Version>
     <DebugType>none</DebugType>
   </PropertyGroup>
   <ItemGroup>

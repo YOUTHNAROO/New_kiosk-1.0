@@ -84,7 +84,7 @@ internal sealed class GymusSales(CancelOptions cfg, HttpClient client, CancelOrd
         var row = Single(await Call("common/CF_Nextval", new() { ["as_center_id"] = Center, ["as_col"] = prefix + Date }));
         return Seq(row, "State");
     }
-    async Task<JsonObject> Approval(JsonObject payment)
+    async Task<JsonObject> Approval(JsonObject payment, bool cancelled = false)
     {
         var row = Single(await Call(Sales + "Get_Approval_Data", new()
         {
@@ -92,7 +92,7 @@ internal sealed class GymusSales(CancelOptions cfg, HttpClient client, CancelOrd
         }));
         Require(Text(row, "Approval_No") == Required(payment, "Approval_No") &&
             (Text(row, "Approval_Date") == Date || Text(row, "Approval_Date") == Date[2..]) &&
-            Text(row, "CANCEL_YN") == "N" && Text(row, "Manual_Yn") == "N", "approval_mismatch");
+            Text(row, "CANCEL_YN") == (cancelled ? "Y" : "N") && Text(row, "Manual_Yn") == "N", "approval_mismatch");
         return row;
     }
 
@@ -195,6 +195,9 @@ internal sealed class GymusSales(CancelOptions cfg, HttpClient client, CancelOrd
         for (int i = 0; i < plan.Payments.Length; i++)
         {
             await ReversePayment(plan.Payments[i], plan.Cards[i], save);
+            // An empty payment grid can also mean a query returned no rows. Confirm the
+            // change against the same original approval before touching the enrollment.
+            await Approval(plan.Payments[i], cancelled: true);
             var left = await Payments(true);
             var expected = plan.Payments.Skip(i + 1).ToArray();
             Require(left.Length == expected.Length && expected.All(x => left.Count(y =>

@@ -93,7 +93,12 @@ internal sealed class GymusCancellation(CancelOptions options, string directory,
         app.Lifetime.ApplicationStopped.Register(http.Dispose);
         var service = new GymusCancellation(cfg, folder, http,
             x => stores.Payments.Read(d => x.Matches(d.Items)), () => DateTimeOffset.UtcNow);
-        app.MapPost(Route, Task<IResult> (HttpContext ctx) => service.Handle(ctx, app.Logger))
+        service.MapEndpoint(app);
+    }
+
+    internal void MapEndpoint(WebApplication app)
+    {
+        app.MapPost(Route, Task<IResult> (HttpContext ctx) => Handle(ctx, app.Logger))
             .WithMetadata(new Microsoft.AspNetCore.Mvc.RequestSizeLimitAttribute(8192));
     }
 

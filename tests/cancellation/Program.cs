@@ -34,12 +34,13 @@ using var services = new ServiceCollection().AddLogging().BuildServiceProvider()
 try
 {
     foreach (var scenario in new[] { "single", "split", "check", "badkey", "off", "changed", "wrong", "closed", "refund",
-        "partial", "unknown", "remaining", "voucher", "noncard", "final_timeout", "first_timeout", "member", "no_array", "late", "concurrent" })
+        "partial", "unknown", "remaining", "not_reversed", "split_first", "split_second",
+        "close_after", "course_after", "bad_vat", "voucher", "noncard", "final_timeout", "first_timeout", "member", "no_array", "late", "concurrent" })
     {
         var dir = Path.Combine(root, scenario);
         var first = new CardReversal("A01", 900, now.AddMinutes(-15), now.AddMinutes(-2), false);
         var order = new CancelOrder("enroll-" + Guid.NewGuid().ToString("N"), "KIOSK-01", "116", "202612270023", "M0003", 900, [first]);
-        if (scenario == "split")
+        if (scenario is "split" or "split_first" or "split_second")
             order = order with { Approvals = [first with { Amount = 400 }, first with { ApprovalNo = "B02", Amount = 500, Culture = true }] };
         var options = new CancelOptions
         {
@@ -98,8 +99,12 @@ try
         {
             Check(code != 200, scenario);
             int writes = handler.Writes;
-            if (scenario is "final_timeout" or "first_timeout" or "member" or "remaining" or "no_array")
+            if (scenario is "final_timeout" or "first_timeout" or "member" or "remaining" or "not_reversed" or "no_array"
+                or "split_first" or "split_second" or "close_after" or "course_after")
             {
+                if (scenario is "not_reversed" or "split_first" or "split_second" or "close_after" or "course_after")
+                    Check(writes == (scenario == "split_second" ? 2 : 1) && handler.Reversed == writes && handler.Final == 0,
+                        "hold enrollment and stop at the affected payment " + scenario);
                 service = Start();
                 var second = await Post();
                 Check((second == 200) == (scenario == "final_timeout") && handler.Writes == writes && writes > 0, "no replay " + scenario);
@@ -108,12 +113,13 @@ try
             if (scenario is "badkey" or "off" or "late" or "partial") Check(handler.Calls == 0, scenario);
         }
     }
-    foreach (var path in Directory.EnumerateFiles(root, "*", SearchOption.AllDirectories))
+    await FlowChecks.Run(Path.Combine(root, "flow"));
+    foreach (var path in Directory.EnumerateFiles(root, "*", SearchOption.AllDirectories).Where(x => !x.StartsWith(Path.Combine(root, "flow"))))
     {
         var text = File.ReadAllText(path);
         Check(!new[] { "A01", "M0003", "202612270023", "test.invalid" }.Any(x => text.Contains('"' + x + '"')), "journal privacy");
     }
-    Console.WriteLine("Gymus API single, split, order checks, sequence gate, close, remaining, timeouts, restart, member readback OK");
+    Console.WriteLine("Gymus API single, split, VAT, approval readback, close, course changes, timeouts, restart, member readback OK");
 }
 finally { Directory.Delete(root, true); }
 
@@ -136,7 +142,7 @@ sealed class Provider(CancelOrder order, string scenario) : HttpMessageHandler
         {
             Trs_No = receipt, Trs_Seq = "1", Member_Code = memberId, Member_Seq = "1", Sales_Date = day,
             Receive_Amount = 900, Sales_Division = "003", Sales_Code = "P48", Trs_Type = "N", Mileage_Yn = "N",
-            Transition_State = scenario == "changed" ? "005" : "001", Refund_Request_Yn = "N"
+            Transition_State = scenario == "changed" || (scenario == "course_after" && Reversed > 0) ? "005" : "001", Refund_Request_Yn = "N"
         };
         if (req.Method == HttpMethod.Post)
         {
@@ -148,7 +154,10 @@ sealed class Provider(CancelOrder order, string scenario) : HttpMessageHandler
                 var pay = Table("tb_payment");
                 var card = Table("tb_cardapproval");
                 var orig = order.Approvals[Reversed];
+                int vat = orig.Culture ? 0 : 36;
                 if ((string)pay[0]!["cancel_yn"]! != "Y" || (string)pay[1]!["receive_amount"]! != (-orig.Amount).ToString() ||
+                    (string)pay[1]!["supply_amount"]! != (vat - orig.Amount).ToString() ||
+                    (string)pay[1]!["vat_amount"]! != (-vat).ToString() ||
                     (string)card[0]!["approval_no"]! != orig.ApprovalNo || (string)card[1]!["gubun"]! != "C" ||
                     (string)Table("tb_unpaid_issue")[0]!["trs_no"]! != receipt) throw new Exception();
                 Reversed++;
@@ -165,7 +174,7 @@ sealed class Provider(CancelOrder order, string scenario) : HttpMessageHandler
         }
         else switch (action)
         {
-            case "CF_Daily_Close_Check": rows = [new { cnt = scenario == "closed" ? 1 : 0 }]; break;
+            case "CF_Daily_Close_Check": rows = [new { cnt = scenario == "closed" || (scenario == "close_after" && Reversed > 0) ? 1 : 0 }]; break;
             case "search":
                 if (Final == 0) rows = [new { Trs_No = receipt, Sales_Date = day, Member_Code = memberId,
                     Ins_ID = "KIOSK", State = "001", Total_Amount = 900 }];
@@ -176,12 +185,15 @@ sealed class Provider(CancelOrder order, string scenario) : HttpMessageHandler
             case "CF_GetPayment":
                 rows = order.Approvals.Select((a, i) => (object)new { Approval_No = a.ApprovalNo, Sales_Seq = i+1, Payment_Seq = i+5,
                     Trs_No = receipt, Sales_Date = day, State = "001", Payment_Method = scenario switch { "voucher" => "46", "noncard" => "60", "split" => "14", _ => "01" }, Payment_Type = "001", Payment_Index = "1",
-                    Card_No = "****", Card_Name = "CARD", Receive_Amount = a.Amount, Supply_Amount = a.Amount, Vat_Amount = 0,
+                    Card_No = "****", Card_Name = "CARD", Receive_Amount = a.Amount, Supply_Amount = a.Amount - (a.Culture ? 0 : 36),
+                    Vat_Amount = a.Culture ? 0 : scenario == "bad_vat" ? 35 : 36,
                     Deduct_Yn = a.Culture ? "Y" : "N" }).Skip(scenario == "remaining" ? 0 : Reversed).ToArray();
                 break;
             case "Get_Approval_Data":
                 rows = [new { Approval_No = scenario == "wrong" ? "X" : order.Approvals[int.Parse(query["ag_sales_seq"].ToString())-1].ApprovalNo,
-                    Approval_Date = day, CANCEL_YN = "N", Manual_Yn = "N" }];
+                    Approval_Date = day, CANCEL_YN = scenario is not ("not_reversed" or "split_first") &&
+                        !(scenario == "split_second" && Reversed == 2) &&
+                        int.Parse(query["ag_sales_seq"].ToString()) <= Reversed ? "Y" : "N", Manual_Yn = "N" }];
                 break;
             case "CF_Nextval": rows = [new { State = 65 + ++Sequences }]; break;
             default: throw new Exception();

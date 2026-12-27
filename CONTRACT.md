@@ -157,7 +157,7 @@
 ```json
 {
   "kioskId": "KIOSK-01", "name": "1층 로비 키오스크", "location": "1층 로비",
-  "appVersion": "1.6.4", "webVersion": "bundled",
+  "appVersion": "1.6.5", "webVersion": "bundled",
   "screen": "home", "uptimeSec": 3600, "updateStatus": null,
   "devices": { "printer": "ok", "card": "off", "signature": "off", "parking": "off" },
   "settings": { "...KioskSettings, 비밀값은 빈 문자열": "" }
@@ -247,7 +247,7 @@
 - `guardianPhone`: 만 `guardian.underAge`세 미만 신규 가입자의 보호자 연락처. 관리 웹·CSV에만 보이며 키오스크 화면의 '내 정보'에는 보이지 않음.
 - `phone`: 처음 온 방문자는 누른 번호 전체, 회원은 회원 정보의 번호
 - `via`: `card` · `phone`, `cardType`: `group`(활동단 회원증) · `comma`(콤마 모바일패스) · `null`
-응답 `{ "id": "gb-31" }`. 같은 `kioskId`+`localId`를 다시 보내면 기존 건을 돌려줌(재전송 안전). 서버는 SSE `guestbook`(관리 웹만)을 보내고, 구글 스프레드시트 연동이 켜져 있으면 시트로 넘김(6장).
+응답 `{ "id": "gb-31", "kioskId": "KIOSK-01", "localId": "CM-261114-102030" }`. 같은 `kioskId`와 `localId`로 재전송하면 최초 접수 결과를 반환합니다. 1.6.5부터 기기는 응답의 `id`가 비어 있거나 두 식별자가 요청과 다르면 전송 대기를 유지합니다. 이 응답은 서버 접수 확인입니다. 신규 접수는 관리 웹에 SSE `guestbook`으로 알리고, Google 연동이 켜져 있으면 동의한 건을 별도로 시트에 전송합니다(6장).
 
 ### `GET /api/kiosk/releases/{id}/download`
 릴리스 zip 파일. `X-Device-Key` 필요.

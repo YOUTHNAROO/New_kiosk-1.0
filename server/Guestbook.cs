@@ -243,13 +243,15 @@ public sealed partial class GoogleSheets : IDisposable
     string? scriptCheckedUrl;
     DateTimeOffset scriptCheckedAt;
 
-    public GoogleSheets(Stores stores, ILogger<GoogleSheets> log)
+    public GoogleSheets(Stores stores, ILogger<GoogleSheets> log) : this(stores, log, null) { }
+
+    internal GoogleSheets(Stores stores, ILogger<GoogleSheets> log, HttpMessageHandler? transport)
     {
         this.stores = stores;
         this.log = log;
         // Apps Script는 POST에 302로 답하고, 결과는 script.googleusercontent.com에서 GET으로 읽음.
         // HttpClient의 자동 리디렉트는 302를 만나면 POST를 GET으로 바꿔 따라가므로 그대로 결과 JSON을 받음.
-        http = new HttpClient(new SocketsHttpHandler
+        http = new HttpClient(transport ?? new SocketsHttpHandler
         {
             AllowAutoRedirect = true,
             MaxAutomaticRedirections = 5,
@@ -554,6 +556,7 @@ public sealed class GuestbookWorker(Stores stores, GoogleSheets sheets, AppPaths
 
 public static class GuestbookApi
 {
+    public static void MapKiosk(RouteGroupBuilder group) => group.MapPost("/guestbook", Create);
     static readonly HashSet<string> KnownKeys = new(StringComparer.OrdinalIgnoreCase)
     {
         "id", "kioskId", "kioskName", "localId", "createdAt", "receivedAt", "name", "gender", "age", "birth", "phone",
@@ -622,7 +625,7 @@ public static class GuestbookApi
             sheets.Kick();
             log.LogInformation("콤마 방명록 접수: {Id} ({Kiosk})", entry.Id, entry.KioskId); // 이름·연락처는 로그에 남기지 않음
         }
-        return Results.Json(new { id = entry.Id });
+        return Results.Json(new { id = entry.Id, entry.KioskId, entry.LocalId });
     }
 
     /// <summary>관리 웹 (쿠키) — AdminApi의 /api 묶음에 붙임</summary>
