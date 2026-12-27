@@ -51,6 +51,10 @@ public sealed class KioskConfig
         public string Ip { get; set; } = "";
         /// <summary>결제·환불 신청·입장 기록을 플랫폼에 저장 (끄면 읽기만 — 회원·강좌·공지 확인)</summary>
         public bool Write { get; set; }
+        public bool AutoCancel { get; set; }
+        public string CancelUrl { get; set; } = "";
+        public string CancelKey { get; set; } = "";
+        [JsonIgnore] public string Origin => Url.TrimEnd('/') + "/" + BasePath.Trim('/');
         /// <summary>저장 요청을 JSON 으로 (기본: 폼 전송)</summary>
         public bool PostJson { get; set; }
         public int TokenMinutes { get; set; } = 30;
@@ -137,6 +141,7 @@ public sealed class KioskConfig
         public int Baud { get; set; } = 115200;
         /// <summary>시리얼 출력 뒤 자르기 전에 올릴 줄 수</summary>
         public int FeedLines { get; set; } = 4;
+        public bool PaperCheck { get; set; } = true;
         public int PaperWidth { get; set; } = 80;
         public string Footer { get; set; } = "시립마포청소년센터";
         /// <summary>영수증 맨 위에 센터 로고 (데이터 폴더의 receipt-logo.png 가 있으면 그 그림)</summary>
@@ -230,6 +235,8 @@ public sealed class KioskConfig
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public bool? ServerConfigured { get; private set; }
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public bool? CancelConfigured { get; private set; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public bool? PlatformConfigured { get; private set; }
 
     /// <summary>비밀값(기기 인증 키·관리자 PIN·주차 API 키)을 빈 문자열로 바꾼 사본 — 화면·서버로 보낼 때</summary>
@@ -247,6 +254,8 @@ public sealed class KioskConfig
         c.Card.CultureTerminalRegistered = NiceSale.ValidTerminal(Card.CultureTerminalId ?? "");
         c.Card.CultureTerminalId = "";
         c.ServerConfigured = ServerClient.Trusted(Server.Url) && Server.DeviceKey?.Trim().Length >= 24;
+        c.CancelConfigured = !string.IsNullOrWhiteSpace(Member.Platform?.CancelKey);
+        c.Member.Platform.CancelKey = "";
         c.PlatformConfigured = !string.IsNullOrWhiteSpace(Member.Platform?.ApiKey);
         c.Server.DeviceKey = ""; c.Screen.AdminPin = ""; c.Parking.ApiKey = ""; c.Member.ApiKey = ""; c.GroupDb.ApiKey = ""; if (c.Member.Platform != null) c.Member.Platform.ApiKey = "";
         return c;
@@ -284,6 +293,8 @@ public sealed class KioskConfig
         if (string.IsNullOrEmpty(Member.ApiKey)) Member.ApiKey = current.Member.ApiKey;
         if (string.IsNullOrEmpty(GroupDb.ApiKey)) GroupDb.ApiKey = current.GroupDb.ApiKey;
         Member.Platform ??= new();
+        if (string.IsNullOrEmpty(Member.Platform.CancelKey) && sameCenter && Member.Platform.CancelUrl == current.Member.Platform.CancelUrl)
+            Member.Platform.CancelKey = current.Member.Platform.CancelKey;
         if (string.IsNullOrEmpty(Member.Platform.ApiKey) && current.Member.Platform is { } previous &&
             Member.Platform.Url == previous.Url && Member.Platform.BasePath == previous.BasePath && Member.Platform.CenterId == previous.CenterId)
             Member.Platform.ApiKey = previous.ApiKey;
@@ -363,6 +374,9 @@ public sealed class KioskConfig
             if (!Regex.IsMatch(pf.CenterId ?? "", @"^\d{1,6}$")) return "센터 ID는 숫자로 적어 주세요 (마포 116).";
             if (!Regex.IsMatch(pf.BasePath ?? "", @"^/[\w./-]*$")) return "API 경로는 /be.asp/ty.youth 처럼 /로 시작해요.";
         }
+        if (pf.AutoCancel && (!EnrollmentCancel.ValidUrl(pf.CancelUrl) || string.IsNullOrWhiteSpace(pf.CancelKey) ||
+            pf.CancelKey.Any(char.IsWhiteSpace) || pf.CancelKey == pf.ApiKey))
+            return "수강 취소 전용 HTTPS 주소와 별도 인증 키를 확인하세요.";
         if (pf.RetakeFrom is < 1 or > 31 || pf.RetakeTo is < 1 or > 31)
             return "재수강 표시일은 1–31일 사이로 입력해 주세요.";
         if (pf.TokenMinutes is < 1 or > 1440) return "로그인 유지 시간은 1–1440분이에요.";
@@ -427,6 +441,9 @@ public sealed class ConfigStore
                 protectedKey = (string?)disk?["localPlatformKey"];
                 if (loaded != null)
                 {
+                    loaded.Member.Platform ??= new();
+                    loaded.Member.Platform.CancelKey = LocalPlatformKey.Restore((string?)disk?["localCancelKey"] ?? "");
+                    if (loaded.Member.Platform.CancelKey.Length == 0) loaded.Member.Platform.AutoCancel = false;
                     string stored = (string?)disk?["localRegionalTerminal"] ?? "";
                     loaded.Card.LocalTerminalId = LocalPlatformKey.Restore(stored);
                     if (stored.Length > 0 && loaded.Card.LocalTerminalId.Length == 0) loaded.Card.LocalCard = false;
@@ -511,6 +528,7 @@ public sealed class ConfigStore
         Directory.CreateDirectory(KioskSettings.DataDir);
         var tmp = FilePath + ".tmp";
         var disk = c.Clone();
+        disk.Member.Platform.CancelKey = "";
         disk.Member.Platform.ApiKey = "";
         disk.Card.LocalTerminalId = "";
         disk.Card.CultureTerminalId = "";
@@ -521,6 +539,7 @@ public sealed class ConfigStore
             json["localKey_" + id] = LocalPlatformKey.Protect(c.Card.Provider(id).Key ?? "");
         json["localCultureTerminal"] = LocalPlatformKey.Protect(c.Card.CultureTerminalId ?? "");
         json["localNiceDll"] = c.Card.LocalDll;
+        json["localCancelKey"] = LocalPlatformKey.Protect(c.Member.Platform.CancelKey ?? "");
         json["localPlatformKey"] = LocalPlatformKey.Protect(c.Member.Platform.ApiKey ?? "");
         File.WriteAllText(tmp, json.ToJsonString(KioskConfig.Json));
         File.Move(tmp, FilePath, overwrite: true);

@@ -528,6 +528,7 @@ try
     }, "unit");
     ledger.MarkCancelled(id);
     Check((bool?)ledger.Get(id)?["cancelPending"] == false && !ledger.BeginCancellation(id), "final cancel cannot be repeated");
+    await CancelChecks.Run(store.Current.Clone());
 }
 finally { scratch.Delete(true); }
 Console.WriteLine("Local configuration storage, private sync and cancellation lock OK");

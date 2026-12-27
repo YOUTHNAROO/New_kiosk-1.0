@@ -12,6 +12,8 @@
     <Compile Include="../../windows/YouthPlatform.cs" Link="YouthPlatform.cs" />
     <Compile Include="../../windows/KioskConfig.cs" Link="KioskConfig.cs" />
     <Compile Include="../../windows/GymusSettings.cs" Link="GymusSettings.cs" />
+    <Compile Include="../../windows/PaperStatus.cs" Link="PaperStatus.cs" />
+    <Compile Include="../../windows/EnrollmentCancel.cs" Link="EnrollmentCancel.cs" />
     <Compile Include="../../windows/PaymentStore.cs" Link="PaymentStore.cs" />
     <Compile Include="../../windows/PaymentContracts.cs" Link="PaymentContracts.cs" />
     <Compile Include="../../windows/NiceDll.cs" Link="NiceDll.cs" />

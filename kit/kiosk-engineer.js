@@ -40,7 +40,7 @@
   const DEVICES = [
     ['server', '관리 서버'], ['member', '회원관리 시스템'], ['groupDb', '활동단 회원 DB'],
     ['card', '카드 결제기'], ['parking', '주차관제'],
-    ['printer', '영수증 프린터', '시험 출력이 한 장 나와요'], ['staff', '직원 호출', '직원 PC에 시험 알림이 가요'],
+    ['paper', '영수증 용지'], ['printer', '영수증 프린터', '시험 출력이 한 장 나와요'], ['staff', '직원 호출', '직원 PC에 시험 알림이 가요'],
   ];
   function diag(env) {
     const st = env.state.diag = env.state.diag || { res: {}, running: false };

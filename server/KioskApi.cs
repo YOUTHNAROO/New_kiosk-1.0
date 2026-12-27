@@ -136,6 +136,7 @@ public static class KioskApi
         var reqRev = KioskLogic.Revision(reqSettings);
         var now = Clock.Now();
         var isNew = false;
+        string? paperChange = null;
         var deviceChanges = new List<(string Device, bool Error)>();
 
         var (summary, outSettings, commands) = s.Kiosks.Update(d =>
@@ -160,8 +161,12 @@ public static class KioskApi
                 {
                     var before = J.Str(k.Devices?[dev]);
                     var after = J.Str(v);
+                    if (dev == "printer" && before != after)
+                        paperChange = after switch {
+                            "paperEmpty" => "용지 소진", "paperLow" => "용지 부족", "paperUnknown" => "용지 확인 불가",
+                            "ok" when before is "paperLow" or "paperEmpty" or "paperUnknown" => "용지 정상", _ => null };
                     if (after == "error" && before != "error") deviceChanges.Add((dev, true));
-                    else if (before == "error" && after != "error") deviceChanges.Add((dev, false));
+                    else if (before == "error" && after == "ok") deviceChanges.Add((dev, false));
                 }
                 k.Devices = (JsonObject)devices.DeepClone();
             }
@@ -197,6 +202,8 @@ public static class KioskApi
         });
 
         if (isNew) log.LogInformation("새 키오스크가 연결됐어요: {Name} ({Id})", summary.Name, summary.KioskId);
+        if (paperChange == "용지 정상") log.LogInformation("영수증 용지 정상: {Id}", summary.KioskId);
+        else if (paperChange != null) log.LogWarning("영수증 프린터 {State}: {Id}", paperChange, summary.KioskId);
         foreach (var (dev, error) in deviceChanges)
         {
             if (error) log.LogWarning("키오스크 기기 오류: {Name} ({Id}) {Device}", summary.Name, summary.KioskId, dev);

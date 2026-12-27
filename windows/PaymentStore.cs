@@ -56,6 +56,7 @@ public sealed class PaymentStore
                 (bool?)i["platformSaved"] == false && (bool?)i["cancelPending"] != true && VoucherProof.FromRecord(i).Valid)
                 copy["canVerifyVoucher"] = true;
             if ((string?)i["voucher"]?["source"] == NativeZeroPay.Source) copy["scanOnRefund"] = true;
+            HideRegistration(copy);
             copy.Remove("nice"); copy.Remove("voucher");
             if (copy["receipt"]?["card"] is JsonObject card) card.Remove("terminalId");
             if (copy["receipt"]?["cards"] is JsonArray cards)
@@ -85,6 +86,7 @@ public sealed class PaymentStore
         foreach (var r in pending)
         {
             var body = (JsonObject)r.DeepClone();
+            HideRegistration(body);
             body.Remove("synced"); body.Remove("receipt"); body.Remove("nice"); body.Remove("voucher");
             body["kioskId"] = kioskId; body["localId"] = (string?)r["id"];
             using var res = await send(HttpMethod.Post, "/api/kiosk/payments", body);
@@ -130,6 +132,49 @@ public sealed class PaymentStore
         }
     }
 
+    static void HideRegistration(JsonObject row)
+    {
+        foreach (var field in new[] { "registrationGroup", "registrationTotal", "originalKiosk", "platformOrigin", "cancelDestination", "centerId" })
+            row.Remove(field);
+    }
+
+    IEnumerable<JsonObject> GroupRows(string id)
+    {
+        var record = items.FirstOrDefault(i => Live(i) && (string?)i["id"] == id);
+        if (record == null) return [];
+        var group = (string?)record["registrationGroup"];
+        return string.IsNullOrEmpty(group) ? [record] : items.Where(i => Live(i) && (string?)i["registrationGroup"] == group);
+    }
+
+    internal List<JsonObject> Registration(string id)
+    {
+        lock (gate) return GroupRows(id).Select(x => x.DeepClone().AsObject()).ToList();
+    }
+
+    internal bool SetRegistrationSync(string id, string state, string message, string? destination = null)
+    {
+        lock (gate)
+        {
+            var rows = GroupRows(id).Where(x => (string?)x["status"] == "cancelled").ToList();
+            if (rows.Count == 0) return false;
+            foreach (var row in rows)
+            {
+                if (destination != null) row["cancelDestination"] = destination;
+                row["memberSync"] = state;
+                row["memberSyncMessage"] = message;
+                row["memberSyncAt"] = DateTimeOffset.Now.ToString("o");
+                row["synced"] = false;
+            }
+            if (Save()) return true;
+            foreach (var row in rows)
+            {
+                row["memberSync"] = "unconfirmed";
+                row["memberSyncMessage"] = "저장 실패. 짐어스에서 확인하세요.";
+            }
+            return false;
+        }
+    }
+
     public void MarkCancelled(string id, JsonObject? nativeReceipt = null)
     {
         lock (gate)
@@ -141,8 +186,9 @@ public sealed class PaymentStore
             it["status"] = "cancelled";
             it["cancelPending"] = false;
             it["cancelledAt"] = DateTimeOffset.Now.ToString("o");
+            if ((bool?)it["platform"] == true) it["memberSync"] = "manual";
             it["synced"] = false;
-            Save();
+            if (!Save()) throw new KioskException("결제 취소는 완료됐지만 기록 저장에 실패했습니다. 다시 취소하지 말고 거래를 확인하세요.");
         }
     }
 

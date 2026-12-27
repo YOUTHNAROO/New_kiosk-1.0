@@ -68,6 +68,7 @@ public static class GymusSettings
         pf.ApiKey = Decode("SERVER.API_KEY");
         pf.UserId = "KIOSK";
         pf.Write = false;
+        pf.AutoCancel = false;
         pf.Ip = "";
         if (Value("RECEIPT_PRINTER.TYPE") != "SERIAL" || Value("MEMBER_CONFIRM.TYPE") != "SERIAL"
             || Value("MEMBER_CONFIRM.KIND") != "BARCODE" || Value("CREDIT_CARD.TYPE") != "V")

@@ -35,7 +35,7 @@ public sealed class KioskBridge(MainForm form, CoreWebView2 core, KioskSettings 
             var msg = JsonNode.Parse(e.WebMessageAsJson)?.AsObject() ?? throw new KioskException("잘못된 요청이에요.");
             id = (string?)msg["id"];
             string cmd = (string?)msg["cmd"] ?? "";
-            bool payment = cmd is "platform.retakePay" or "payment.cancel";
+            bool payment = cmd is "platform.retakePay" or "payment.cancel" or "payment.resyncMember";
             if (payment && PaymentActive) throw new KioskException("다른 결제를 처리하고 있습니다.");
             if (payment) PaymentActive = true;
             try
@@ -180,6 +180,7 @@ public sealed class KioskBridge(MainForm form, CoreWebView2 core, KioskSettings 
                 {
                     "server" => await ServerClient.TestAsync(t),
                     "printer" => await d.Printer.TestAsync(ct),
+                    "paper" => await d.Printer.CheckPaperAsync(ct),
                     "card" => await d.Payment.TestAsync(ct),
                     "seoulPay" or "zeroPay" => await new VoucherTerminal(t, (string)a["target"]!).CheckAsync(ct),
                     "parking" => await d.Parking.TestAsync(ct),
@@ -241,7 +242,7 @@ public sealed class KioskBridge(MainForm form, CoreWebView2 core, KioskSettings 
                 }
                 finally { if (!form.IsDisposed && (voucher != null || terminal is NiceVcat)) form.TopMost = top; }
                 if (!cr.Uncertain && !cr.Cancelled) payments.Set(pid, new JsonObject { ["cancelPending"] = false });
-                if (!cr.Cancelled) throw new KioskException(cr.Message ?? "결제를 취소하지 못했어요.");
+                if (cr.Uncertain || !cr.Cancelled) throw new KioskException(cr.Message ?? "결제를 취소하지 못했어요.");
                 payments.MarkCancelled(pid, cr.NativeReceipt);
                 Log.Info("관리자 화면에서 결제 취소 완료");
                 // 취소전표: 결제 때 영수증이 남아 있으면 같은 내용으로, 없으면 결제 기록으로
@@ -290,7 +291,9 @@ public sealed class KioskBridge(MainForm form, CoreWebView2 core, KioskSettings 
             {
                 var p = payments.Get((string?)a["id"] ?? "") ?? throw new KioskException("결제 기록을 찾지 못했어요.");
                 if ((string?)p["status"] != "cancelled") throw new KioskException("취소한 결제만 다시 알릴 수 있어요.");
-                return new { ok = true, message = await NotifyMemberCancelAsync(p, c, ct) };
+                var message = await NotifyMemberCancelAsync(p, c, ct);
+                server.Kick();
+                return new { ok = true, message };
             }
             case "device.printReceipt":
             {
@@ -407,6 +410,7 @@ public sealed class KioskBridge(MainForm form, CoreWebView2 core, KioskSettings 
                     throw new KioskException("카드 단말기에 연결할 수 없어요. 안내데스크에서 신청해 주세요.");
                 var ids = new List<string>();
                 string registration = "";
+                string registrationGroup = Guid.NewGuid().ToString("N");
                 int current = 0, count = 0;
                 async Task<bool> ReverseFirst()
                 {
@@ -419,9 +423,9 @@ public sealed class KioskBridge(MainForm form, CoreWebView2 core, KioskSettings 
                         form.TopMost = false;
                         var answer = await d.Payment.CancelAsync((string)first["approvalNo"]!, (int)first["amount"]!,
                             (string)first["approvedAt"]!, ct, first);
-                        if (answer.Cancelled) payments.MarkCancelled(ids[0]);
+                        if (answer.Cancelled && !answer.Uncertain) payments.MarkCancelled(ids[0]);
                         else if (!answer.Uncertain) payments.Set(ids[0], new JsonObject { ["cancelPending"] = false });
-                        return answer.Cancelled;
+                        return answer.Cancelled && !answer.Uncertain;
                     }
                     finally { if (!form.IsDisposed) form.TopMost = wasTop; }
                 }
@@ -446,6 +450,9 @@ public sealed class KioskBridge(MainForm form, CoreWebView2 core, KioskSettings 
                                 new JsonObject { ["id"] = (string?)member["id"], ["name"] = (string?)member["name"] },
                                 new JsonObject { ["name"] = title }, new JsonObject
                                 {
+                                    ["registrationGroup"] = registrationGroup, ["registrationTotal"] = (int?)a["expectedTotal"],
+                                    ["originalKiosk"] = c.Kiosk.Id, ["centerId"] = c.Member.Platform.CenterId,
+                                    ["platformOrigin"] = c.Member.Platform.Origin,
                                     ["receiptNo"] = registration, ["platformSaved"] = false, ["split"] = count > 1,
                                     ["installment"] = installment, ["platform"] = true, ["cardName"] = (string?)r.Detail?["cardName"] ?? "",
                                     ["paymentMethod"] = route.Method,
@@ -469,6 +476,7 @@ public sealed class KioskBridge(MainForm form, CoreWebView2 core, KioskSettings 
                     payments.Set(id, fields);
                 }
                 server.Kick();
+                res["printerStatus"] = d.Printer.Status;
                 res.Remove("receipt");
                 return res;
             }
@@ -505,14 +513,8 @@ public sealed class KioskBridge(MainForm form, CoreWebView2 core, KioskSettings 
     async Task<string> NotifyMemberCancelAsync(JsonObject p, KioskConfig c, CancellationToken ct)
     {
         var id = (string?)p["id"] ?? "";
-        // 통합플랫폼 결제: 키오스크 API에는 취소가 없어(기존 키오스크도 키오스크 취소 불가) 짐어스 관리 프로그램에서 등록을 취소해야 함
         if ((bool?)p["platform"] == true)
-        {
-            var trs = (string?)p["receiptNo"] ?? "";
-            var msg = $"통합플랫폼 등록은 짐어스 관리 프로그램에서 거래번호 {trs}를 취소해 주세요.";
-            payments.SetMemberSync(id, "manual", msg);
-            return msg;
-        }
+            return await new EnrollmentCancel(payments, Http.Client).SyncAsync(id, c, ct);
         switch (c.Member.Mode)
         {
             case "off":

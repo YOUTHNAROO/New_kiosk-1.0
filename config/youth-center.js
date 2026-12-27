@@ -558,7 +558,7 @@
           },
           {
             type: 'result', tone: 'info', title: (c) => c.data.receipt.reversed ? '첫 번째 승인을 취소했어요' : c.data.receipt.saved ? '재수강 신청을 마쳤어요' : '안내데스크에서 확인해 주세요',
-            message: (c) => (c.data.receipt.reconcile ? '승인은 완료됐지만 플랫폼 전표를 확인하지 못했어요. 다시 결제하지 말고 직원에게 접수번호를 알려 주세요.' : c.data.receipt.reversed ? '두 번째 결제가 거절되어 신청이 완료되지 않았습니다.' : c.data.receipt.partial ? '일부 승인이 남아 있을 수 있어요. 다시 결제하지 말고 직원에게 접수번호를 알려 주세요.' : c.data.receipt.paymentUnknown ? '승인 여부를 확인할 수 없어요. 재결제하지 말고 직원에게 접수번호를 알려 주세요.' : !c.data.receipt.saved ? '등록 결과를 확인하지 못했어요. 다시 결제하지 마시고 직원에게 접수번호를 알려 주세요.' : c.data.receipt.printed ? '영수증을 챙겨 주세요.' : '영수증이 필요하시면 안내데스크에 문의해 주세요.'),
+            message: (c) => (c.data.receipt.reconcile ? '승인은 완료됐지만 플랫폼 전표를 확인하지 못했어요. 다시 결제하지 말고 직원에게 접수번호를 알려 주세요.' : c.data.receipt.reversed ? '두 번째 결제가 거절되어 신청이 완료되지 않았습니다.' : c.data.receipt.partial ? '일부 승인이 남아 있을 수 있어요. 다시 결제하지 말고 직원에게 접수번호를 알려 주세요.' : c.data.receipt.paymentUnknown ? '승인 여부를 확인할 수 없어요. 재결제하지 말고 직원에게 접수번호를 알려 주세요.' : !c.data.receipt.saved ? '등록 결과를 확인하지 못했어요. 다시 결제하지 마시고 직원에게 접수번호를 알려 주세요.' : c.data.receipt.printerStatus === 'paperEmpty' ? '등록이 완료됐어요. 용지가 없어 영수증은 안내데스크에서 받으세요. 다시 결제하지 마세요.' : c.data.receipt.printed ? '영수증을 챙겨 주세요.' : '영수증이 필요하시면 안내데스크에 문의해 주세요.'),
             rows: (c) => [['접수번호', c.data.receipt.receiptNo], ['강좌', c.data.quote.items.length > 1 ? `${c.data.quote.items[0].name} 외 ${c.data.quote.items.length - 1}건` : c.data.quote.items[0].name],
               ['결제', c.data.receipt.reversed ? '승인 취소됨' : c.data.receipt.partial || c.data.receipt.paymentUnknown ? '승인 확인 필요' : c.data.quote.total === 0 ? '무료' : `${won(c.data.quote.total)} 결제 완료`]],
           },

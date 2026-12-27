@@ -56,7 +56,7 @@ public sealed class Devices
     /// <summary>관리 서버에 보고할 상태: ok · off · error</summary>
     public Dictionary<string, string> Status(KioskConfig c) => new()
     {
-        ["printer"] = !c.Printer.Enabled ? "off" : Printer.LastError != null ? "error" : "ok",
+        ["printer"] = Printer.Status,
         ["signature"] = c.Card.IsNice ? SignatureStatus : "off",
         ["card"] = c.Card.Mode switch { "off" => "off", _ => Payment.LastError != null ? "error" : "ok" },
         ["parking"] = c.Parking.Mode switch { "off" => "off", _ => Parking.LastError != null ? "error" : "ok" },
@@ -141,6 +141,39 @@ public sealed class ReceiptPrinter(KioskConfig c)
     KioskConfig.PrinterPart p => c.Printer;
     public string? LastError { get; private set; }
 
+    // 설정 화면에서 만든 임시 인스턴스와 실제 인쇄가 같은 포트를 열지 않도록 직렬화한다.
+    static readonly SemaphoreSlim PortGate = new(1, 1);
+    static readonly SemaphoreSlim DriverGate = new(1, 1);
+    volatile PaperState paper = PaperState.Unknown;
+    public string Status => !p.Enabled ? "off" : paper == PaperState.Empty ? paper.Code()
+        : LastError != null ? "error" : !p.PaperCheck ? "unchecked" : paper.Code();
+
+    async Task<PaperState> ReadPaperAsync()
+    {
+        if (!p.Enabled || !p.PaperCheck) return paper = PaperState.Off;
+        bool driver = p.Connection != "serial";
+        if (driver && !DriverGate.Wait(0)) return paper = PaperState.Unknown;
+        var query = Task.Run(() =>
+        {
+            try { return PrinterSensor.Read(p); }
+            catch (Exception ex) { return ex is IOException or UnauthorizedAccessException ? PaperState.Fault : PaperState.Unknown; }
+            finally { if (driver) DriverGate.Release(); }
+        });
+        try { return paper = driver ? await query.WaitAsync(TimeSpan.FromSeconds(2)) : await query; }
+        catch (TimeoutException) { return paper = PaperState.Unknown; }
+    }
+
+    public async Task<TestResult> CheckPaperAsync(CancellationToken ct)
+    {
+        if (!await PortGate.WaitAsync(2500, ct)) return new(false, "인쇄 중입니다. 잠시 뒤에 확인하세요.");
+        try
+        {
+            var state = await ReadPaperAsync();
+            return new(state == PaperState.Ready, state.Message());
+        }
+        finally { PortGate.Release(); }
+    }
+
     public static List<string> Installed()
     {
         try { return PrinterSettings.InstalledPrinters.Cast<string>().ToList(); }
@@ -153,13 +186,38 @@ public sealed class ReceiptPrinter(KioskConfig c)
     /// <summary>영수증 JSON (Receipt.cs 머리말) — business 는 통합플랫폼 사업장 정보(없으면 설정)</summary>
     public Task<bool> PrintAsync(JsonObject receipt, JsonObject? business, CancellationToken ct) => PrintAsync(Receipt.Build(receipt, c, business), ct);
 
-    public Task<bool> PrintAsync(List<RLine> lines, CancellationToken ct) => Task.Run(() =>
+    public async Task<bool> PrintAsync(List<RLine> lines, CancellationToken ct)
     {
-        SaveCopy(lines.Select(l => l.Logo != null ? "[로고]" : l.Text).ToList());
-        if (!p.Enabled) return false;
+        await PortGate.WaitAsync(ct);
+        try
+        {
+            SaveCopy(lines.Select(l => l.Logo != null ? "[로고]" : l.Text).ToList());
+            if (!p.Enabled) return false;
+            if (p.Connection != "serial" && await ReadPaperAsync() == PaperState.Empty)
+            {
+                LastError = null;
+                Log.Warn("영수증 용지 소진으로 출력을 보류했습니다.");
+                return false;
+            }
+            // 감지 미지원 기종도 인쇄는 가능하다. 용지가 부족하면 경고를 유지한다.
+            return await Task.Run(() => PrintCore(lines), ct);
+        }
+        finally { PortGate.Release(); }
+    }
+
+    bool PrintCore(List<RLine> lines)
+    {
         if (p.Connection == "serial")
         {
-            try { SerialReceipt.Print(p, lines); LastError = null; Log.Info($"[영수증] {p.Port} 출력 (시리얼)"); return true; }
+            try
+            {
+                paper = PaperState.Unknown;
+                paper = SerialReceipt.Print(p, lines);
+                LastError = null;
+                if (paper == PaperState.Empty) { Log.Warn("영수증 용지 소진으로 출력을 보류했습니다."); return false; }
+                Log.Info($"[영수증] {p.Port} 출력 (시리얼)");
+                return true;
+            }
             catch (Exception ex)
             {
                 LastError = ex is IOException or UnauthorizedAccessException ? $"{p.Port} 포트를 열지 못했어요 (포트가 없거나 다른 프로그램이 쓰는 중이에요)" : ex.Message;
@@ -191,7 +249,7 @@ public sealed class ReceiptPrinter(KioskConfig c)
             return true;
         }
         catch (Exception ex) { LastError = ex.Message; Log.Error("영수증 출력 실패", ex); return false; }
-    }, ct);
+    }
 
     public async Task<TestResult> TestAsync(CancellationToken ct)
     {
@@ -199,8 +257,9 @@ public sealed class ReceiptPrinter(KioskConfig c)
         var sample = Receipt.Diagnostics();
         sample["title"] = "테스트 영수증";
         var ok = await PrintAsync(sample, null, ct);
+        if (paper == PaperState.Empty) return new(false, paper.Message());
         var where = p.Connection == "serial" ? $"{p.Port} ({p.Baud}bps)" : string.IsNullOrWhiteSpace(p.Name) ? "기본 프린터" : p.Name;
-        return ok ? new TestResult(true, $"'{where}'로 테스트 영수증을 보냈어요.")
+        return ok ? new TestResult(true, $"'{where}'로 테스트 영수증을 보냈어요. {paper.Message()}")
             : new TestResult(false, $"출력하지 못했어요: {LastError}");
     }
 

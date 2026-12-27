@@ -1,7 +1,7 @@
 from pathlib import Path
 from playwright.sync_api import sync_playwright
 from zipfile import ZipFile,ZIP_DEFLATED
-import hashlib,tempfile,io,time,json,os
+import hashlib,tempfile,io,time,json,os,secrets
 work=Path(os.environ["KIOSK_TEST_DIR"])
 root=Path.cwd()
 def webzip():
@@ -42,6 +42,8 @@ with sync_playwright() as p:
  window={'limitRetake':True,'retakeFrom':26,'retakeTo':7}
  assert a.put('/api/kiosks/QA-1/settings',data={'member':{'platform':window}}).ok
  assert heartbeat()['settings']['member']['platform']['retakeTo']==7
+ assert a.put('/api/kiosks/QA-1/settings',data={'printer':{'paperCheck':'off'}}).status==400
+ assert a.put('/api/kiosks/QA-1/settings',data={'member':{'platform':{'autoCancel':True,'cancelUrl':'http://example.invalid/cancel'}}}).status==400
  assert a.put('/api/kiosks/QA-1/settings',data={'card':{'mode':'demo'}}).status==400
  assert a.put('/api/kiosks/QA-1/settings',data={'wayfinding':{'revision':1,'floor':'1F','point':[0,0]}}).status==400
  def snap(n):
@@ -55,6 +57,13 @@ with sync_playwright() as p:
  assert page.locator('input[name="comma.maxAge"]').input_value()=='24'
  toggle.click()
  assert not first.is_visible()
+ page.locator('[name="member.mode"]').select_option('platform')
+ page.get_by_text('카드 취소 시 수강등록 자동 취소',exact=True).click()
+ token=secrets.token_hex(20)
+ page.locator('[name="member.platform.cancelUrl"]').fill('https://example.invalid/enroll/cancel')
+ page.locator('[name="member.platform.cancelKey"]').fill(token)
+ assert page.locator('[name="printer.paperCheck"]').is_checked()
+ page.get_by_text('용지 부족·소진 감지',exact=True).click()
  sig=page.locator('[name="card.signatureMode"]')
  preview=page.get_by_alt_text('화면 서명창 미리보기')
  page.locator('[name="card.mode"]').select_option('niceVcat')
@@ -90,6 +99,9 @@ with sync_playwright() as p:
  assert response.value.ok
  assert heartbeat()['settings']['member']['platform']['limitRetake'] is False
  saved=heartbeat()['settings']
+ assert saved['printer']['paperCheck'] is False
+ assert saved['member']['platform']['autoCancel'] and saved['member']['platform']['cancelKey']==token
+ assert token not in response.value.text() and token not in a.get('/api/kiosks').text() and token not in str(heartbeat('QA-2'))
  assert saved['card']['mode']=='niceDll' and saved['card']['cultureSplit'] is True and saved['card']['van']=='NICE' and saved['card']['readerBaud']==9600
  assert saved['card']['zeroPayReader']=='pad' and saved['card']['signatureMode']=='pad'
  assert (heartbeat('QA-2').get('settings') or {}).get('card',{}).get('signatureMode')!='pad'
@@ -120,6 +132,10 @@ with sync_playwright() as p:
   reported=heartbeat()['settings']
   assert a.post('/api/kiosk/heartbeat',headers={'X-Device-Key':key},data={'kioskId':'QA-1','settings':reported,'devices':{'signature':state}}).ok
   page.locator('article[data-id="QA-1"]').get_by_text(notice,exact=True).wait_for(timeout=6000)
+ for code,label in [('paperLow','용지 부족'),('paperEmpty','용지 소진'),('paperUnknown','용지 확인 불가'),('ok','정상')]:
+  assert a.post('/api/kiosk/heartbeat',headers={'X-Device-Key':key},data={'kioskId':'QA-1','devices':{'printer':code}}).ok
+  page.locator('article[data-id="QA-1"] .chips').get_by_text(label,exact=True).first.wait_for(timeout=6000)
+ print('Paper sensor display, enrollment cancellation settings and key isolation OK')
  print('Operator console NICE VCAT signature preview, selection, isolation, report and validation OK')
  print('Operator console period limitation and restore to platform default OK')
  # Shared room photos are isolated from exits, ads, and terminal settings.
@@ -303,16 +319,16 @@ with sync_playwright() as p:
  package=os.environ.get('KIOSK_APP_PACKAGE')
  if package:
   payload=Path(package).read_bytes()
-  res=a.post('/api/releases',multipart={'kind':'app','version':'1.6.2','file':{'name':'app.zip','mimeType':'application/zip','buffer':payload}},timeout=100000)
+  res=a.post('/api/releases',multipart={'kind':'app','version':'1.6.3','file':{'name':'app.zip','mimeType':'application/zip','buffer':payload}},timeout=100000)
   assert res.ok, res.text()[:200]
   app=res.json()
   deploy(app,['QA-2'])
   assert not any(x['kind']=='app' for x in heartbeat()['updates'])
   assert any(x['kind']=='app' and x['sha256']==hashlib.sha256(payload).hexdigest() for x in heartbeat('QA-2')['updates'])
   print('Windows application ZIP and target selection OK')
- def sync_payment(status,saved):
+ def sync_payment(status,saved,sync='manual'):
   assert a.post('/api/kiosk/payments',headers={'X-Device-Key':key},data={
-   'kioskId':'QA-1','localId':'voucher','platform':True,'platformSaved':saved,'method':'제로페이','memberId':'UNIT',
+   'kioskId':'QA-1','localId':'voucher','memberSync':sync,'platform':True,'platformSaved':saved,'method':'제로페이','memberId':'UNIT',
    'amount':12000,'status':status,'item':'검증 강좌','receiptNo':'RECEIPT-UNIT'
   }).ok
  sync_payment('approved',False)
@@ -330,6 +346,12 @@ with sync_playwright() as p:
  page.locator('button').filter(has_text='통합플랫폼 취소 필요').click(timeout=5000)
  page.get_by_text('짐어스 관리 프로그램에서 등록 취소',exact=True).wait_for(timeout=5000)
  assert page.get_by_text('통합플랫폼 수납 확인',exact=True).count()==0
+ for state,label in [('waiting','나머지 승인 취소 대기'),('unconfirmed','수강 취소 미확인 · 짐어스 대조 필요'),('done','수강 취소 완료')]:
+  sync_payment('cancelled',True,state)
+  page.reload()
+  page.get_by_text(label,exact=True).wait_for(timeout=6000)
+  page.locator('button').filter(has_text='통합플랫폼 취소 필요').click()
+  assert page.locator('tbody tr').count()==(0 if state=='done' else 1)
  print('Operator member settlement, unconfirmed and outstanding cancellation categories OK')
  assert not errors,errors
  print('zip, target isolation, pause, resume, SHA256 and apply status OK')

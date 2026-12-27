@@ -108,12 +108,6 @@ public static class SerialReceipt
         return b.ToArray();
     }
 
-    public static void Print(KioskConfig.PrinterPart p, IReadOnlyList<RLine> lines)
-    {
-        var bytes = Bytes(p, lines);
-        using var sp = new SerialPort(p.Port, p.Baud, Parity.None, 8, StopBits.One) { WriteTimeout = 5000, Handshake = Handshake.None };
-        sp.Open();
-        sp.Write(bytes, 0, bytes.Length);
-        Thread.Sleep(Math.Min(3000, 200 + bytes.Length * 10_000 / Math.Max(1200, p.Baud))); // 다 보내기 전에 포트를 닫지 않게
-    }
+    internal static PaperState Print(KioskConfig.PrinterPart p, IReadOnlyList<RLine> lines) =>
+        SerialPaperPort.Exchange(p.Port, p.Baud, p.PaperCheck, Bytes(p, lines));
 }

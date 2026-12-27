@@ -90,7 +90,10 @@ function icon(name) {
 /* ---------- 이름표 ---------- */
 const SCREEN_LABEL = { home: '처음 화면', step: '이용 중', result: '완료 화면', admin: '관리자 화면' };
 const DEVICES = [['printer', '프린터'], ['card', '카드기'], ['parking', '주차']];
-const DEVICE_STATE = { ok: ['정상', 'ok'], off: ['사용 안 함', 'off'], error: ['오류', 'error'] };
+const DEVICE_STATE = {
+  paperLow: ['용지 부족', 'warn'], paperEmpty: ['용지 소진', 'error'],
+  paperUnknown: ['용지 확인 불가', 'warn'], unchecked: ['용지 감지 꺼짐', 'off'],
+  ok: ['정상', 'ok'], off: ['사용 안 함', 'off'], error: ['오류', 'error'] };
 /** 키오스크 메뉴 6개 (CONTRACT.md 3장). 광고 "연결 메뉴"에 고를 수 있는 것 */
 const MENUS = [
   ['retake', '재수강 신청'],
@@ -820,9 +823,9 @@ const DEFAULT_SETTINGS = {
   kiosk: { id: '', name: '', location: '' },
   server: { url: '', deviceKey: '' },
   screen: { idleSeconds: 90, resultSeconds: 15, adminPin: '' },
-  printer: { enabled: true, connection: 'driver', name: '', port: 'COM1', baud: 115200, feedLines: 4, paperWidth: 80, footer: '시립마포청소년센터', logo: true, business: { name: '시립마포청소년센터', number: '105-82-16725', ceo: '하중래', address: '서울 마포구 월드컵로 212 (성산동 370)', tel: '02-3153-5900' } },
+  printer: { enabled: true, paperCheck: true, connection: 'driver', name: '', port: 'COM1', baud: 115200, feedLines: 4, paperWidth: 80, footer: '시립마포청소년센터', logo: true, business: { name: '시립마포청소년센터', number: '105-82-16725', ceo: '하중래', address: '서울 마포구 월드컵로 212 (성산동 370)', tel: '02-3153-5900' } },
   menus: { retake: true, refund: true, mcard: true, parking: true, comma: true, facility: true },
-  member: { mode: 'off', apiUrl: '', apiKey: '', platform: { url: 'http://platform.youth.seoul.kr', basePath: '/be.asp/ty.youth', centerId: '116', apiKey: '', userId: 'KIOSK', ip: '', write: false, postJson: false, tokenMinutes: 30, limitRetake: false, retakeFrom: 1, retakeTo: 31, spaceComma: '90000000878', spaceRental: '90000000879', spaceGroup: '90000000880' } },
+  member: { mode: 'off', apiUrl: '', apiKey: '', platform: { url: 'http://platform.youth.seoul.kr', basePath: '/be.asp/ty.youth', centerId: '116', apiKey: '', userId: 'KIOSK', ip: '', write: false, autoCancel: false, cancelUrl: '', cancelKey: '', postJson: false, tokenMinutes: 30, limitRetake: false, retakeFrom: 1, retakeTo: 31, spaceComma: '90000000878', spaceRental: '90000000879', spaceGroup: '90000000880' } },
   groupDb: { mode: 'off', apiUrl: '', apiKey: '' },
   guardian: { enabled: true, underAge: 15 },
   comma: { maxAge: 24 }, // survey는 editableSettings에서 채움
@@ -904,12 +907,12 @@ async function pageKiosks(main, ctx) {
   function drawStats() {
     const total = state.kiosks.length;
     const on = state.kiosks.filter(isOnline).length;
-    const err = state.kiosks.filter((k) => Object.values(k.devices || {}).includes('error')).length;
+    const err = state.kiosks.filter((k) => Object.values(k.devices || {}).some(v => ['error', 'paperLow', 'paperEmpty'].includes(v))).length;
     stats.replaceChildren(
       h('div', { class: 'card stat' }, h('b', null, total), h('span', null, '전체 키오스크')),
       h('div', { class: 'card stat' }, h('b', null, on), h('span', null, '온라인')),
       h('div', { class: `card stat${total - on ? ' is-warn' : ''}` }, h('b', null, total - on), h('span', null, '오프라인')),
-      h('div', { class: `card stat${err ? ' is-danger' : ''}` }, h('b', null, err), h('span', null, '장치 오류')));
+      h('div', { class: `card stat${err ? ' is-danger' : ''}` }, h('b', null, err), h('span', null, '장치 확인 필요')));
   }
   function draw() {
     if (!state.kiosks.length) {
@@ -1524,6 +1527,7 @@ function editKioskSettings(id) {
   const sel = (name, options, attrs = {}) => select(options, String(getPath(base, name) ?? ''), { name, ...attrs });
 
   const printerOn = switchBox('프린터 사용', getPath(base, 'printer.enabled'), { name: 'printer.enabled' });
+  const paperCheck = switchBox('용지 부족·소진 감지', getPath(base, 'printer.paperCheck') !== false, { name: 'printer.paperCheck' });
   const printerLogo = switchBox('영수증 맨 위에 센터 로고 찍기 (흑백)', getPath(base, 'printer.logo') !== false, { name: 'printer.logo' });
   const printerFields = [txt('printer.name', { placeholder: '비우면 윈도우 기본 프린터' }), sel('printer.paperWidth', [['58', '58mm'], ['80', '80mm']], { 'data-type': 'num' }), txt('printer.footer', { maxlength: 100 }),
     // 영수증 위 사업장 정보 (통합플랫폼 연동이면 플랫폼에 등록된 사업장 정보를 먼저 씀)
@@ -1601,16 +1605,24 @@ function editKioskSettings(id) {
     basePath: txt('member.platform.basePath', { placeholder: '/be.asp/ty.youth' }),
     centerId: txt('member.platform.centerId', { inputmode: 'numeric', pattern: '[0-9]{1,6}', maxlength: 6 }),
     apiKey: secret('member.platform.apiKey'),
+    cancelUrl: txt('member.platform.cancelUrl', { placeholder: 'https://', maxlength: 500 }),
+    cancelKey: secret('member.platform.cancelKey'),
     comma: txt('member.platform.spaceComma', { inputmode: 'numeric', pattern: '[0-9]{1,20}' }),
     rental: txt('member.platform.spaceRental', { inputmode: 'numeric', pattern: '[0-9]{1,20}' }),
     group: txt('member.platform.spaceGroup', { inputmode: 'numeric', pattern: '[0-9]{1,20}' }),
   };
   const pfWrite = switchBox('통합플랫폼에 저장 (결제·환불 신청·입장 기록)', getPath(base, 'member.platform.write') === true, { name: 'member.platform.write' });
+  const autoCancel = switchBox('카드 취소 시 수강등록 자동 취소', getPath(base, 'member.platform.autoCancel') === true, { name: 'member.platform.autoCancel' });
+  const cancelFields = h('div', { class:'grid2', style:'margin-top:12px' },
+    field('수강 취소 전용 HTTPS 주소', pf.cancelUrl, { hint:'센터에서 연동한 수강 취소 서버의 전체 주소를 입력하세요.' }),
+    field('수강 취소 전용 인증 키', pf.cancelKey, { hint: (k.settings?.cancelConfigured ? '기기에 키 등록됨. ' : '') + '플랫폼 로그인 키와 별개입니다. 주소나 센터 변경 시 다시 입력하세요.' }));
   const pfBox = h('div', null,
     h('div', { class: 'grid2', style: 'margin-top:12px' },
       field('통합플랫폼 주소', pf.url), field('API 경로', pf.basePath), field('센터 ID', pf.centerId, { hint: '시립마포청소년센터 116' }),
       field('API 키 (새 값만)', pf.apiKey, { hint: (k.settings?.platformConfigured === true ? '기기에 키 등록됨. ' : '키 등록 여부를 기기에서 확인하세요. ') + '기존 키는 해당 PC의 엔지니어 설정에서 Gymus.ini로 가져옵니다. 주소나 센터를 바꾸면 키를 다시 등록하세요.' })),
     h('div', { style: 'margin-top:12px' }, pfWrite.el),
+    h('div', { style: 'margin-top:12px' }, autoCancel.el), cancelFields,
+    h('p', {class:'hint'}, '자동 취소에는 플랫폼 저장과 전용 연동 서버가 필요합니다. 분리결제는 두 승인 모두 취소된 뒤 수강 취소를 요청합니다.'),
     h('p', { class: 'hint' }, '끄면 회원·강좌·공지만 읽고 카드 결제는 숨겨요(안내데스크 문의). 업체(짐어스)와 저장 형식을 확인한 뒤 켜 주세요. 연결 확인은 키오스크 엔지니어 설정 > 회원 정보 연동에서 해요.'),
     h('div', { class: 'grid2', style: 'margin-top:12px' },
       field('자유공간 상품 코드 · 콤마', pf.comma), field('공간대여(링키·동행나루)', pf.rental), field('청소년활동단', pf.group)));
@@ -1640,6 +1652,7 @@ function editKioskSettings(id) {
 
   const sync = () => {
     printerFields.forEach((el) => { el.disabled = !printerOn.input.checked; });
+    paperCheck.input.disabled = !printerOn.input.checked;
     printerLogo.input.disabled = !printerOn.input.checked;
     printerConn.disabled = !printerOn.input.checked;
     printerFields[0].disabled = !printerOn.input.checked || printerConn.value === 'serial';
@@ -1648,6 +1661,8 @@ function editKioskSettings(id) {
     pfBox.hidden = memberMode.value !== 'platform';
     Object.values(pf).forEach((el) => { el.disabled = memberMode.value !== 'platform'; });
     pfWrite.input.disabled = memberMode.value !== 'platform';
+    autoCancel.input.disabled = memberMode.value !== 'platform';
+    cancelFields.hidden = !autoCancel.input.checked;
     niceFields.hidden = !['niceVcat','niceDll'].includes(cardMode.value);
     niceHint.textContent = cardMode.value === 'niceDll' ? '기존 COM 설정을 그대로 사용합니다. 원본 NVCAT.dll은 기기에서 지정하세요.' : '해당 PC의 VCAT에서 HTTP 9188을 확인하세요.';
     agentFields.hidden = cardMode.value !== 'agent';
@@ -1690,7 +1705,7 @@ function editKioskSettings(id) {
     cardReaderSerial.forEach((el) => { el.disabled = cardReaderMode.value !== 'reader' || cardReaderInput.value !== 'serial'; });
     staffFields.forEach((el) => { el.disabled = !staffOn.input.checked; });
   };
-  [printerOn.input, printerConn, cardMode, signatureMode, clearId.input, clearLocal.input, localCard.input, ...providers.map(p=>p.toggle.input), ...providers.map(p=>p.source).filter(Boolean), vanSel, parkMode, memberMode, groupMode, guardOn.input, cardReaderMode, cardReaderInput, staffOn.input].forEach((el) => el.addEventListener('change', sync));
+  [autoCancel.input, printerOn.input, printerConn, cardMode, signatureMode, clearId.input, clearLocal.input, localCard.input, ...providers.map(p=>p.toggle.input), ...providers.map(p=>p.source).filter(Boolean), vanSel, parkMode, memberMode, groupMode, guardOn.input, cardReaderMode, cardReaderInput, staffOn.input].forEach((el) => el.addEventListener('change', sync));
   guardAge.addEventListener('input', sync);
   maxAge.addEventListener('input', sync);
   sync();
@@ -1791,6 +1806,8 @@ function editKioskSettings(id) {
       field('영수증 아래 문구', printerFields[2], { span: true }),
       field('영수증 · 상호', printerFields[3]), field('영수증 · 사업자번호', printerFields[4]), field('영수증 · 대표자', printerFields[5]), field('영수증 · 전화', printerFields[7]),
       field('영수증 · 주소', printerFields[6], { span: true, hint: '통합플랫폼 연동이면 플랫폼에 등록된 사업장 정보를 먼저 써요.' })),
+      h('div', { style: 'margin-top:12px' }, paperCheck.el),
+      h('p', { class:'hint' }, '30초마다, 출력 직전에 확인합니다. 용지가 소진되면 출력만 보류합니다. 센서 미지원 기기는 확인 불가로 표시됩니다.'),
       h('div', { style: 'margin-top:12px' }, printerLogo.el),
       printerSerialRow),
     fieldset('회원증 연동 (활동단 회원증 · 콤마 간편패스)', h('div', { class: 'grid2' },
@@ -3196,7 +3213,11 @@ async function pagePayments(main, ctx) {
     draw();
   }
   const unconfirmed = (p) => p.status === 'approved' && p.platform && p.platformSaved === false;
-  const needPlatformCancel = (p) => p.status === 'cancelled' && p.platform;
+  const needPlatformCancel = (p) => p.status === 'cancelled' && p.platform && p.memberSync !== 'done';
+  const registrationStatus = (p) => ({
+    done:'수강 취소 완료', pending:'수강 취소 응답 확인 중', waiting:'나머지 승인 취소 대기',
+    unconfirmed:'수강 취소 미확인 · 짐어스 대조 필요'
+  })[p.memberSync] || '짐어스 관리 프로그램에서 등록 취소';
   function draw() {
     const live = list;
     const ok = live.filter((p) => p.status === 'approved'), cx = live.filter((p) => p.status === 'cancelled');
@@ -3224,7 +3245,7 @@ async function pagePayments(main, ctx) {
           h('td', null, pill(label, tone),
             unconfirmed(p) ? h('span', { class: 'sub' }, '통합플랫폼 수납 미확인 · 재결제 금지') :
               p.status === 'approved' && p.platform && p.platformSaved === true ? h('span', {class:'sub'}, '통합플랫폼 수납 확인') : null,
-            needPlatformCancel(p) ? h('span', { class: 'sub' }, '짐어스 관리 프로그램에서 등록 취소') : p.memberSync === 'failed' ? h('span', { class: 'sub' }, '회원 시스템 반영 실패') : null));
+            p.platform && p.status === 'cancelled' ? h('span', { class: 'sub' }, registrationStatus(p)) : p.memberSync === 'failed' ? h('span', { class: 'sub' }, '회원 시스템 반영 실패') : null));
       })))));
   }
   ctx.refresh = load;

@@ -124,10 +124,15 @@ public sealed partial class ServerClient : IDisposable
         try
         {
             var c = cfg.Current;
+            var local = devices();
+            if (c.Printer.Enabled && c.Printer.PaperCheck)
+            {
+                await local.Printer.CheckPaperAsync(CancellationToken.None);
+                if (!ReferenceEquals(c, cfg.Current)) return;
+            }
             if (string.IsNullOrWhiteSpace(c.Server.Url)) { Status = "연결 안 함 (서버 주소 없음)"; return; }
 
             if(!Trusted(c.Server.Url)) throw new KioskException("관리 서버 HTTPS 주소를 확인하세요.");
-            var local = devices();
             if (Screen == "home" && local.Payment is NiceVcat vcat)
             {
                 await vcat.TestAsync(CancellationToken.None);

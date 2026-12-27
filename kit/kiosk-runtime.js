@@ -29,10 +29,10 @@
       server: { url: '', deviceKey: '' },
       screen: { idleSeconds: 90, resultSeconds: 15, adminPin: '' },
       // connection: driver(윈도우 프린터) · serial(COM 포트 ESC/POS — 기존 키오스크: COM1 · 115200bps)
-      printer: { enabled: true, connection: 'driver', name: '', port: 'COM1', baud: 115200, feedLines: 4, paperWidth: 80, footer: '시립마포청소년센터', logo: true, business: { name: '시립마포청소년센터', number: '105-82-16725', ceo: '하중래', address: '서울 마포구 월드컵로 212 (성산동 370)', tel: '02-3153-5900' } },
+      printer: { enabled: true, paperCheck: true, connection: 'driver', name: '', port: 'COM1', baud: 115200, feedLines: 4, paperWidth: 80, footer: '시립마포청소년센터', logo: true, business: { name: '시립마포청소년센터', number: '105-82-16725', ceo: '하중래', address: '서울 마포구 월드컵로 212 (성산동 370)', tel: '02-3153-5900' } },
       menus: { retake: true, refund: true, mcard: true, parking: true, comma: true, facility: true },
       // mode: api(회원관리 API) · platform(서울시 청소년시설 통합플랫폼 — 기존 짐어스 키오스크와 같은 DB) · off
-      member: { mode: 'off', apiUrl: '', apiKey: '', platform: { url: 'http://platform.youth.seoul.kr', basePath: '/be.asp/ty.youth', centerId: '116', apiKey: '', userId: 'KIOSK', ip: '', write: false, postJson: false, tokenMinutes: 30, limitRetake: false, retakeFrom: 1, retakeTo: 31, spaceComma: '90000000878', spaceRental: '90000000879', spaceGroup: '90000000880' } },
+      member: { mode: 'off', apiUrl: '', apiKey: '', platform: { url: 'http://platform.youth.seoul.kr', basePath: '/be.asp/ty.youth', centerId: '116', apiKey: '', userId: 'KIOSK', ip: '', write: false, autoCancel: false, cancelUrl: '', cancelKey: '', postJson: false, tokenMinutes: 30, limitRetake: false, retakeFrom: 1, retakeTo: 31, spaceComma: '90000000878', spaceRental: '90000000879', spaceGroup: '90000000880' } },
       // input: keyboard(키보드 입력식 USB) · serial(COM 포트 — 기존 키오스크: COM2 · 9600bps) · app
       memberCard: { mode: 'off', input: 'keyboard', port: 'COM2', baud: 9600 },
       groupDb: { mode: 'off', apiUrl: '', apiKey: '' },
@@ -54,7 +54,7 @@
       staffCall: { enabled: true, url: '', message: '키오스크에서 직원을 호출했어요' },
     };
   }
-  const SECRETS = ['card.localTerminalId', 'card.cultureTerminalId', 'card.seoulPay.key', 'card.zeroPay.key', 'server.deviceKey', 'screen.adminPin', 'parking.apiKey', 'member.apiKey', 'groupDb.apiKey', 'member.platform.apiKey'];
+  const SECRETS = ['card.localTerminalId', 'card.cultureTerminalId', 'card.seoulPay.key', 'card.zeroPay.key', 'server.deviceKey', 'screen.adminPin', 'parking.apiKey', 'member.apiKey', 'groupDb.apiKey', 'member.platform.apiKey', 'member.platform.cancelKey'];
   const isObj = (x) => x && typeof x === 'object' && !Array.isArray(x);
   function merge(base, over) {
     const out = Array.isArray(base) ? base.slice() : Object.assign({}, base);

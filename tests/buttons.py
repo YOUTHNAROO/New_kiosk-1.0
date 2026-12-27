@@ -153,6 +153,44 @@ def check_overlay(page):
     expect(page.locator('.kka, .kke-overlay')).to_have_count(0)
 
 
+
+def check_paper_and_cancel(page):
+    page.evaluate("""() => {
+        window.requests = [];
+        const row = {id:'T', item:'강좌', amount:1000, receiptNo:'UNIT', paymentMethod:'card',
+            platform:true, platformSaved:true, status:'approved'};
+        return KioskKit.admin.page(kiosk, {
+            getSettings:async()=>({printer:{connection:'serial',enabled:true,paperCheck:true},
+                member:{mode:'platform',platform:{autoCancel:true,write:true}}}),
+            info:async()=>({}),logout:()=>{},payments:async()=>[row],
+            test:async(target)=>{ requests.push(target); return {ok:false,message:'용지 부족'}; },
+            cancelPayment:async id=>{
+                requests.push('cancel:'+id); row.status='cancelled'; row.memberSync='unconfirmed';
+                return {message:'확인 필요'};
+            },
+            resyncPayment:async id=>{
+                requests.push('resync:'+id); row.memberSync='done'; return {message:'확인 완료'};
+            }
+        }, null, null, 'engineer');
+    }""")
+    nav = page.locator('.kka-nav')
+    nav.get_by_text('프린터', exact=True).tap()
+    paper = page.get_by_role('button', name='용지 상태 확인', exact=True)
+    expect(paper).to_have_count(1)
+    paper.tap()
+    expect(page.locator('.kka-test')).to_contain_text(['용지 부족'])
+    nav.get_by_text('결제 내역', exact=True).tap()
+    page.get_by_role('button', name='결제 취소', exact=True).tap()
+    expect(page.locator('.kk-modal')).to_contain_text('수강등록도 취소 요청')
+    page.locator('.kk-modal button').last.tap()
+    expect(page.locator('.kka-main')).to_contain_text('수강 취소 미확인')
+    page.get_by_role('button', name='수강 취소 다시 요청').tap()
+    page.locator('.kk-modal button').last.tap()
+    expect(page.locator('.kka-main')).to_contain_text('수강 취소 완료')
+    expect(page.get_by_role('button', name='수강 취소 다시 요청')).to_have_count(0)
+    assert page.evaluate('requests') == ['paper','cancel:T','resync:T']
+
+
 def check_mobile(browser):
     for prefix, path in [('/api/auth', '/#/kiosks'), ('/api/engineer', '/engineer/#/files')]:
         context = browser.new_context(base_url=os.environ['KIOSK_TEST_URL'], viewport={'width':390, 'height':844}, has_touch=True)
@@ -176,7 +214,7 @@ def check_mobile(browser):
 
 with sync_playwright() as playwright:
     browser = playwright.chromium.launch(channel=os.getenv('BROWSER_CHANNEL'), headless=True)
-    for test in (check_choices, check_exits, check_overlay):
+    for test in (check_choices, check_exits, check_overlay, check_paper_and_cancel):
         page = browser.new_page(viewport={'width':1080,'height':1920}, has_touch=True, offline=True, reduced_motion='reduce')
         errors = []
         page.on('pageerror', lambda error: errors.append(str(error)))

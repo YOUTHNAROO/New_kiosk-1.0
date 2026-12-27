@@ -11,7 +11,7 @@ public static partial class KioskLogic
     public static readonly TimeSpan OnlineWindow = TimeSpan.FromSeconds(90);
     /// <summary>관리 웹에 보여 주지 않는 비밀값 경로</summary>
     public static readonly string[][] SecretPaths =
-        [["server", "deviceKey"], ["screen", "adminPin"], ["parking", "apiKey"], ["member", "apiKey"], ["groupDb", "apiKey"], ["member", "platform", "apiKey"], ["card", "cultureTerminalId"], ["card", "localTerminalId"]];
+        [["server", "deviceKey"], ["screen", "adminPin"], ["parking", "apiKey"], ["member", "apiKey"], ["groupDb", "apiKey"], ["member", "platform", "apiKey"], ["member", "platform", "cancelKey"], ["card", "cultureTerminalId"], ["card", "localTerminalId"]];
     static readonly string[] VoucherProviders = ["seoulPay", "zeroPay"];
     static void StripLocalKeys(JsonObject settings)
     {
@@ -122,6 +122,8 @@ public static partial class KioskLogic
         if (!string.IsNullOrEmpty(pin) && (!PinRegex().IsMatch(pin) || pin is "0000" or "1357")) return "관리자 PIN은 숫자 4자리로 입력해 주세요.";
         if (J.At(b, "screen", "idleSeconds") is { } idle && J.Long(idle) is not (>= 20 and <= 600))
             return "무입력 복귀 시간은 20–600초 사이로 입력해 주세요.";
+        if (J.At(b, "printer", "paperCheck") is { } check && check.GetValueKind() is not (JsonValueKind.True or JsonValueKind.False))
+            return "용지 감지 여부를 확인해 주세요.";
         if (J.At(b, "printer", "paperWidth") is { } pw && J.Long(pw) is not (58 or 80))
             return "용지 폭은 58 또는 80(mm)이어야 해요.";
         if (J.At(b, "card", "mode") is { } cm && J.Str(cm) is not ("agent" or "niceVcat" or "niceDll" or "off"))
@@ -208,6 +210,14 @@ public static partial class KioskLogic
                 return "통합플랫폼 주소는 http:// 또는 https:// 로 시작해야 해요.";
             if (!System.Text.RegularExpressions.Regex.IsMatch(J.Str(J.At(b, "member", "platform", "centerId")) ?? "", @"^\d{1,6}$"))
                 return "센터 ID는 숫자로 입력해 주세요 (마포 116).";
+        }
+        if (J.At(b, "member", "platform", "autoCancel") is { } autoCancel)
+        {
+            if (autoCancel.GetValueKind() is not (JsonValueKind.True or JsonValueKind.False))
+                return "자동 수강 취소 여부를 확인하세요.";
+            if (autoCancel.GetValue<bool>() && (!Uri.TryCreate(J.Str(J.At(b,"member","platform","cancelUrl")), UriKind.Absolute, out var target) ||
+                target.Scheme != Uri.UriSchemeHttps || target.UserInfo != "" || target.Query != "" || target.Fragment != "" || target.AbsolutePath == "/"))
+                return "수강 취소 전용 HTTPS 주소를 확인하세요.";
         }
         foreach (var key in new[] { "retakeFrom", "retakeTo" })
             if (J.At(b, "member", "platform", key) is { } day &&
@@ -413,6 +423,9 @@ public static partial class KioskLogic
         var merged = k.Settings is null ? new JsonObject() : (JsonObject)k.Settings.DeepClone();
         DeepMerge(merged, body);
         StripLocalKeys(merged);
+        if (new[] { "url", "basePath", "centerId", "cancelUrl" }.Any(field =>
+                J.Str(J.At(merged, "member","platform",field)) != J.Str(J.At(k.Settings, "member","platform",field))))
+            k.PendingSecrets.Remove("member.platform.cancelKey");
         foreach (var p in SecretPaths)
         {
             var v = J.Str(J.At(body, p));

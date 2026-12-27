@@ -23,6 +23,7 @@ internal static class GymusImport
         c.Card.Van = "NICE";
         c.Card.TerminalId = "";
         c.Member.Platform.Write = false;
+        c.Member.Platform.AutoCancel = false;
         c.Card.CultureSplit = false;
         c.Card.LocalCard = c.Card.SeoulPay.Enabled = c.Card.ZeroPay.Enabled = false;
         return store.SaveLocal(c);

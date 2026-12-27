@@ -33,7 +33,7 @@
   "kiosk":   { "id": "KIOSK-01", "name": "1층 로비 키오스크", "location": "1층 로비" },
   "server":  { "url": "https://kiosk.example.org", "deviceKey*": "" },
   "screen":  { "idleSeconds": 90, "adminPin*": "" },
-  "printer": { "enabled": true, "connection": "driver", "name": "", "port": "COM1", "baud": 115200, "feedLines": 4, "paperWidth": 80, "footer": "시립마포청소년센터", "logo": true,
+  "printer": { "enabled": true, "paperCheck": true, "connection": "driver", "name": "", "port": "COM1", "baud": 115200, "feedLines": 4, "paperWidth": 80, "footer": "시립마포청소년센터", "logo": true,
                "business": { "name": "시립마포청소년센터", "number": "105-82-16725", "ceo": "하중래", "address": "서울 마포구 월드컵로 212 (성산동 370)", "tel": "02-3153-5900" } },
   "menus":   { "retake": true, "refund": true, "mcard": true, "parking": true, "comma": true, "facility": true },
   "member":  { "mode": "off", "apiUrl": "", "apiKey*": "",
@@ -157,7 +157,7 @@
 ```json
 {
   "kioskId": "KIOSK-01", "name": "1층 로비 키오스크", "location": "1층 로비",
-  "appVersion": "1.6.2", "webVersion": "bundled",
+  "appVersion": "1.6.3", "webVersion": "bundled",
   "screen": "home", "uptimeSec": 3600, "updateStatus": null,
   "devices": { "printer": "ok", "card": "off", "signature": "off", "parking": "off" },
   "settings": { "...KioskSettings, 비밀값은 빈 문자열": "" }
@@ -210,11 +210,12 @@
 { "kioskId": "KIOSK-01", "localId": "PAY-261114-195413-112", "approvalNo": "27375387", "amount": 289560, "item": "아침06A-중급(월수금06시) 외 1건",
   "method": "신용·체크카드", "cardName": "국민카드", "installment": 3, "approvedAt": "ISO", "status": "approved" | "cancelled", "cancelledAt": "ISO | null",
   "memberId": "00000001", "memberName": "김하늘", "receiptNo": "202611140001",
-  "platform": true, "platformSaved": true, "memberSync": "done" | "failed" | "off" | "manual", "memberSyncMessage": "..." }
+  "platform": true, "platformSaved": true, "memberSync": "done" | "failed" | "off" | "manual" | "waiting" | "pending" | "unconfirmed", "memberSyncMessage": "..." }
 ```
 
 - 서버는 회원 이름을 가려서(`김*늘`) 저장하고 1년이 지난 기록은 지워요.
-- `platform: true`: 통합플랫폼(짐어스)에 등록한 결제. 키오스크에서 카드 결제를 취소하면 `memberSync: "manual"` — 통합플랫폼 수강 등록은 **짐어스 관리 프로그램에서 거래번호(`receiptNo`)로 따로 취소**해야 해요(키오스크 API에 취소가 없고, 기존 키오스크도 키오스크 취소를 막아 두었어요).
+- 통합플랫폼 결제는 전체 승인 취소 후 설정된 연동 서버에 [수강 취소 요청](docs/용지와-수강취소.md)을 보냅니다. member.platform.autoCancel, cancelUrl, cancelKey를 사용합니다. memberSync가 done일 때만 등록 취소 완료입니다. waiting은 나머지 승인 대기, pending은 응답 대기, unconfirmed는 확인 불가, manual은 짐어스 직접 확인 대상입니다.
+- printer.paperCheck가 켜진 경우 heartbeat의 devices.printer는 ok, paperLow, paperEmpty, paperUnknown 또는 error입니다. 출력 자체가 꺼지면 off, 용지 감지만 끄면 unchecked입니다.
 - 관리 웹: `GET /api/payments?from=yyyy-MM-dd&to=yyyy-MM-dd&kioskId=` (쿠키) → 위 모양 배열(+`kioskName`, `receivedAt`, `updatedAt`). 카드 취소 자체는 결제기가 있는 키오스크에서만 해요.
 
 ### `POST /api/kiosk/refunds`

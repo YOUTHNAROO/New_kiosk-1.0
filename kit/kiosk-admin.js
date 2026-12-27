@@ -40,6 +40,9 @@
       { key: 'member.platform.centerId', label: '센터 ID', type: 'text', numeric: true, digits: 6, showIf: (s) => s.member.mode === 'platform', help: '시립마포청소년센터는 116이에요.' },
       { key: 'member.platform.apiKey', label: 'API 키', type: 'secret', kbd: 'en', showIf: (s) => s.member.mode === 'platform', help: '데이터 · 설정에서 Gymus.ini를 가져올 수 있어요. 주소나 센터를 바꿀 때는 키를 다시 등록하세요.' },
       { key: 'member.platform.write', label: '플랫폼에 저장 (결제·환불 신청·입장 기록)', type: 'toggle', showIf: (s) => s.member.mode === 'platform', help: '끄면 회원·강좌·공지만 읽고, 카드 결제는 숨겨요(안내데스크 문의). 업체(짐어스)와 저장 형식을 확인한 뒤 켜 주세요.' },
+      { key: 'member.platform.autoCancel', label: '카드 취소 시 수강등록 자동 취소', type: 'toggle', showIf: (s) => s.member.mode === 'platform', help: '플랫폼 저장이 켜진 상태에서 전체 카드 취소가 확인되면 수강 취소를 요청합니다. 전용 연동 서버가 필요해요.' },
+      { key: 'member.platform.cancelUrl', label: '수강 취소 전용 HTTPS 주소', type: 'text', kbd: 'en', showIf: (s) => s.member.mode === 'platform' && s.member.platform.autoCancel },
+      { key: 'member.platform.cancelKey', label: '수강 취소 전용 인증 키', type: 'secret', kbd: 'en', showIf: (s) => s.member.mode === 'platform' && s.member.platform.autoCancel, help: '통합플랫폼 키와 별개입니다. 센터나 주소 변경 시 다시 입력하세요.' },
       { key: 'member.platform.spaceComma', label: '자유공간 상품 코드 · 콤마', type: 'text', numeric: true, digits: 20, showIf: (s) => s.member.mode === 'platform' },
       { key: 'member.platform.spaceRental', label: '자유공간 상품 코드 · 공간대여', type: 'text', numeric: true, digits: 20, showIf: (s) => s.member.mode === 'platform' },
       { key: 'member.platform.spaceGroup', label: '자유공간 상품 코드 · 청소년활동단', type: 'text', numeric: true, digits: 20, showIf: (s) => s.member.mode === 'platform' },
@@ -57,6 +60,7 @@
     ], test: { target: 'groupDb', label: '활동단 회원 DB 연결 확인' } },
     { id: 'printer', eng: true, icon: 'printer', title: '프린터', desc: '결제 영수증을 뽑는 프린터예요. 윈도우에 설치된 프린터를 고르거나, COM 포트에 바로 연결해요.', fields: [
       { key: 'printer.enabled', label: '영수증 출력', type: 'toggle' },
+      { key: 'printer.paperCheck', label: '용지 부족·소진 감지', type: 'toggle', showIf: (s) => s.printer.enabled, help: '30초마다, 출력 직전에 확인해요. 센서가 없는 프린터는 확인 불가로 표시돼요.' },
       { key: 'printer.connection', label: '연결', type: 'choice', options: [['driver', '윈도우 프린터'], ['serial', '시리얼(COM) 포트']], showIf: (s) => s.printer.enabled, help: '기존 키오스크의 영수증 프린터는 시리얼(COM1 · 115200)이에요.' },
       { key: 'printer.name', label: '프린터', type: 'printer', showIf: (s) => s.printer.enabled && s.printer.connection !== 'serial' },
       { key: 'printer.port', label: '프린터 포트', type: 'text', kbd: 'en', placeholder: 'COM1', showIf: (s) => s.printer.enabled && s.printer.connection === 'serial' },
@@ -376,6 +380,7 @@
         sec.test && eng ? testRow(sec.test) : null,
         sec.id === 'card' && ['niceDll','niceVcat'].includes(form.card.mode) ? testRow({target:'signature',label:'서명 설정 확인'}) : null,
         ...providers.map(([id, label]) => sec.id === 'regional' && form.card[id].enabled ? testRow({target:id,label:label+' 연결 확인'}) : null),
+        sec.id === 'printer' && form.printer.enabled && form.printer.paperCheck ? testRow({target:'paper',label:'용지 상태 확인'}) : null,
         sec.id === 'card' && ['niceDll','niceVcat'].includes(form.card.mode) && form.member.mode === 'platform' ? testRow({target:'platform',label:'단말기 등록 확인'}) : null,
         sec.custom === 'refunds' ? refundsEl() : null,
         sec.custom === 'receiptPreview' ? receiptPreviewEl() : null,
@@ -720,7 +725,8 @@
       const ST = { approved: ['결제됨', 'done'], cancelled: ['취소됨', 'rejected'] };
       // 회원관리 시스템 반영 상태 (결제 취소 뒤)
       const SYNC = { done: ['회원 시스템 반영됨', 'done'], failed: ['회원 시스템 반영 실패', 'rejected'], off: ['회원 시스템 연동 안 함', 'received'], pending: ['회원 시스템 알리는 중', 'processing'],
-        manual: ['통합플랫폼 취소 필요', 'rejected'] };
+        manual: ['통합플랫폼 취소 필요', 'rejected'], waiting: ['나머지 승인 취소 대기', 'processing'],
+        unconfirmed: ['수강 취소 미확인', 'rejected'] };
       const verifyVoucher = async (p) => {
         try {
           const r = await kiosk.busy(KK.native.call('payment.verifyVoucher', { id: p.id }, 60000), '통합플랫폼 전표를 대조하는 중');
@@ -731,7 +737,9 @@
       const cancel = async (p) => {
         const ok = await kiosk.confirm({ title: `${won(p.amount)} 결제를 취소할까요?`, message: `${p.item} · 승인번호 ${p.approvalNo}. `
           + (p.scanOnRefund ? '원승인 때 사용한 제로페이 결제 수단을 준비하고 단말기에서 코드를 다시 읽어 주세요. ' : providers.some(([id]) => id === p.paymentMethod) ? '원승인 상품권의 결제를 취소합니다. ' : '결제기에서 카드를 넣으라고 나오면 결제한 카드를 넣어 주세요. ')
-          + (p.split ? '선택한 승인 한 건만 취소합니다. 같은 거래번호의 다른 승인도 확인하세요. ' : '') + (p.platform ? `결제 승인만 취소돼요. 통합플랫폼 수강 등록(거래번호 ${p.receiptNo || '-'})은 짐어스 관리 프로그램에서 따로 취소해 주세요.` : '취소하면 회원관리 시스템에도 알려요.'), okLabel: '결제 취소', cancelLabel: '닫기' });
+          + (p.split ? '선택한 승인 한 건만 취소합니다. 같은 거래번호의 다른 승인도 확인하세요. ' : '') + (p.platform ? (saved.member.platform?.autoCancel && saved.member.platform.write && p.platformSaved && ['card','local'].includes(p.paymentMethod)
+            ? '전체 카드 취소가 확인되면 이 거래의 수강등록도 취소 요청합니다. 처리 결과를 꼭 확인하세요.'
+            : '카드 취소와 별도로 짐어스에서 수강등록 취소를 확인하세요.') : '취소하면 회원관리 시스템에도 알려요.'), okLabel: '결제 취소', cancelLabel: '닫기' });
         if (!ok) return;
         try { const r = await kiosk.busy(store.cancelPayment(p.id), p.scanOnRefund ? '원결제 수단의 코드를 NICE 스캐너에 보여 주세요.' : '결제를 취소하는 중'); kiosk.toast((r && r.message) || '결제를 취소했어요.'); }
         catch (e) { kiosk.toast(e.message || '결제를 취소하지 못했어요.'); }
@@ -742,6 +750,7 @@
         catch (e) { kiosk.toast(e.message || '영수증을 출력하지 못했어요.'); }
       };
       const resync = async (p) => {
+        if (p.platform && !(await kiosk.confirm({ title: '수강 취소 요청을 다시 보낼까요?', message: '카드는 다시 취소하지 않습니다. 짐어스에서 처리 상태를 먼저 확인하세요. 같은 거래의 수강등록 전체에 적용됩니다.', okLabel: '수강 취소 요청', cancelLabel: '닫기' }))) return;
         try { const r = await kiosk.busy(store.resyncPayment(p.id), '회원관리 시스템에 알리는 중'); kiosk.toast((r && r.message) || '알렸어요.'); }
         catch (e) { kiosk.toast(e.message || '알리지 못했어요.'); }
         payments = null; render();
@@ -755,15 +764,17 @@
           return h('div', { class: 'kka-card kka-refund' },
             h('strong', null, `${p.item || '-'} · ${won(p.amount)}`),
             h('span', null, h('span', { class: 'kka-pill kka-pill--' + st[1] }, st[0]),
-              p.status === 'cancelled' && SYNC[p.memberSync] ? h('span', { class: 'kka-pill kka-pill--' + SYNC[p.memberSync][1] }, SYNC[p.memberSync][0]) : null),
+              p.status === 'cancelled' && SYNC[p.memberSync] ? h('span', { class: 'kka-pill kka-pill--' + SYNC[p.memberSync][1] }, p.platform && p.memberSync === 'done' ? '수강 취소 완료' : SYNC[p.memberSync][0]) : null),
             h('p', null, [fmtTime(p.approvedAt), p.memberName, p.method, p.installment > 1 ? `할부 ${p.installment}개월` : null, `승인번호 ${p.approvalNo}`,
               p.receiptNo ? `${p.platform ? '거래번호' : '접수번호'} ${p.receiptNo}` : null, p.platform && p.status === 'approved' && p.platformSaved === false ? '통합플랫폼 수납 미확인 · 재결제 금지' : null,
               p.platform && p.status === 'approved' && p.platformSaved === true ? '통합플랫폼 수납 확인' : null,
-              p.cancelledAt ? `취소 ${fmtTime(p.cancelledAt)}` : null, p.memberSyncMessage && (p.memberSync === 'failed' || p.memberSync === 'manual') ? p.memberSyncMessage : null].filter(Boolean).join(' · ')),
+              p.cancelledAt ? `취소 ${fmtTime(p.cancelledAt)}` : null, p.memberSyncMessage && p.memberSync !== 'done' ? p.memberSyncMessage : null].filter(Boolean).join(' · ')),
             h('div', { class: 'kka-actions', style: 'grid-column: 1 / -1' },
               p.canVerifyVoucher && KK.native?.available ? h('button', { class: 'kk-btn kk-btn--secondary', onclick: () => verifyVoucher(p) }, icon('refresh'), '수납 전표 재조회') : null,
               p.receipt && (KK.native && KK.native.available) ? h('button', { class: 'kk-btn kk-btn--secondary', onclick: () => reprint(p) }, icon('printer'), '영수증 다시 출력') : null,
               p.status === 'approved' && !p.cancelPending ? h('button', { class: 'kk-btn kk-btn--danger', onclick: () => cancel(p) }, '결제 취소')
+                : p.platform && p.status === 'cancelled' && ['unconfirmed','pending'].includes(p.memberSync)
+                  ? h('button', { class: 'kk-btn kk-btn--secondary', onclick: () => resync(p) }, '수강 취소 다시 요청')
                 : p.memberSync === 'failed' ? h('button', { class: 'kk-btn kk-btn--secondary', onclick: () => resync(p) }, '회원관리 시스템에 다시 알리기') : null));
         }) : h('div', { class: 'kka-empty' }, '아직 이 키오스크에서 받은 결제가 없어요.'));
     }

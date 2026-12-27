@@ -425,6 +425,7 @@ main:focus { outline: none; }
 .chip { display: inline-flex; align-items: center; gap: 6px; height: 28px; padding: 0 10px; border-radius: 8px; border: 1px solid var(--line); background: var(--surface); font-size: 13px; color: var(--ink-2); }
 .chip b { font-weight: 700; }
 .chip-ok { border-color: #BFE6D7; background: var(--success-soft); color: var(--success-ink); }
+.chip-warn { border-color: var(--warn); background: var(--warn-soft); color: var(--warn-ink); }
 .chip-off { color: var(--ink-3); }
 .chip-error { border-color: #F5C2C5; background: var(--danger-soft); color: var(--danger-ink); }
 .kcard-menus { font-size: 13px; color: var(--ink-2); }
