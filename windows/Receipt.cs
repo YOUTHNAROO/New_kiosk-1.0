@@ -147,10 +147,19 @@ public static class Receipt
             if (L(r["taxFree"]) > 0) Add(Row("  면세", Won(L(r["taxFree"])), cols));
         }
 
-        if (r["card"] is JsonObject card)
+        var slips = r["cards"] is JsonArray all ? all.OfType<JsonObject>().ToList() :
+            r["card"] is JsonObject single ? [single] : new List<JsonObject>();
+        foreach (var card in slips)
         {
             Line(Sep('=', cols));
             Line(cancel ? "[신용카드 취소전표]" : "[신용카드 매출전표]", 'C', bold: true);
+            if (slips.Count > 1 || (bool?)card["culture"] == true)
+                Add(Row("결제 구분", (bool?)card["culture"] == true ? "문화비" : "일반", cols), bold: true);
+            if (slips.Count > 1)
+            {
+                Add(Row("부가세", Won(L(card["vat"])) + "원", cols));
+                Add(Row("면세", Won(L(card["exempt"])) + "원", cols));
+            }
             if (S(card["name"]).Length > 0) Add(Row("카드종류", S(card["name"]), cols));
             if (MaskCard(S(card["no"])) is { Length: > 0 } no) Add(Row("카드번호", no, cols));
             var inst = (int)L(card["installment"]);
@@ -161,7 +170,7 @@ public static class Receipt
             Add(Row(cancel ? "취소금액" : "승인금액", Won(L(card["amount"]) != 0 ? L(card["amount"]) : total) + "원", cols), bold: true);
             if (S(card["terminalId"]).Length > 0) Add(Row("단말기", S(card["terminalId"]), cols));
         }
-        else if (S(r["payNote"]) is { Length: > 0 } note) { Line(Sep('-', cols)); Add(Wrap(note, cols)); }
+        if (slips.Count == 0 && S(r["payNote"]) is { Length: > 0 } note) { Line(Sep('-', cols)); Add(Wrap(note, cols)); }
 
         Line(Sep('-', cols));
         Line(cancel ? "위 금액의 결제를 취소했습니다." : "상기 금액을 정히 영수합니다.", 'C');

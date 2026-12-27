@@ -78,9 +78,10 @@ public static class GymusSettings
         c.MemberCard.Mode = Enabled("MEMBER_CONFIRM.USE_YN") ? "reader" : "off";
         c.MemberCard.Input = "serial";
         (c.MemberCard.Port, c.MemberCard.Baud) = Serial("MEMBER_CONFIRM");
-        c.Card.Mode = Enabled("CREDIT_CARD.USE_YN") ? "niceVcat" : "off";
+        c.Card.Mode = Enabled("CREDIT_CARD.USE_YN") ? "niceDll" : "off";
         c.Card.Van = "NICE";
-        c.Card.VatPolicy = "server";
+        c.Card.VatPolicy = "item";
+        c.Card.CultureSplit = false;
         c.Card.TerminalId = "";
         c.Card.VanOther = "";
         (c.Card.ReaderPort, c.Card.ReaderBaud) = Serial("CREDIT_CARD");

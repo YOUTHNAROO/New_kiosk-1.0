@@ -817,7 +817,7 @@ const DEFAULT_SETTINGS = {
   staffQr: { codes: [] },
   access: { reasons: ['교실 공사중', '대관중', '사용중지', '시설 점검', '행사 준비'], blocks: [] },
   memberCard: { mode: 'off', input: 'keyboard', port: 'COM2', baud: 9600 },
-  card: { mode: 'off', agentUrl: 'http://127.0.0.1:8090', van: 'KICC', vanOther: '', terminalId: '', readerPort: 'COM5', readerBaud: 9600, vatPolicy: 'server' },
+  card: { mode: 'off', agentUrl: 'http://127.0.0.1:8090', van: 'KICC', vanOther: '', terminalId: '', readerPort: 'COM5', readerBaud: 9600, vatPolicy: 'server', cultureSplit: false },
   // 예전 목적별 freeMinutes는 기본값에 넣지 않음 (있으면 그대로 두고 화면에만 안 보임)
   parking: { mode: 'off', apiUrl: '', apiKey: '', memberMinutes: 120, showImage: true, feeText: '무료 시간이 지나면 10분마다 500원이 붙어요.' },
   staffCall: { enabled: true, url: '', message: '키오스크에서 직원을 호출했어요' },
@@ -1497,10 +1497,13 @@ function editKioskSettings(id) {
   const printerConn = sel('printer.connection', [['driver', '윈도우 프린터'], ['serial', '시리얼(COM) 포트']]);
   const printerSerial = [txt('printer.port', { placeholder: 'COM1', pattern: 'COM[0-9]{1,3}', maxlength: 6 }), sel('printer.baud', [['9600', '9600'], ['19200', '19200'], ['38400', '38400'], ['57600', '57600'], ['115200', '115200']], { 'data-type': 'num' }), num('printer.feedLines', { min: 0, max: 20 })];
   const printerSerialRow = h('div', { class: 'grid2', style: 'margin-top:12px' }, field('프린터 포트', printerSerial[0]), field('통신 속도 (bps)', printerSerial[1]), field('자르기 전에 올릴 줄 수', printerSerial[2]));
-  const cardMode = sel('card.mode', [['niceVcat', 'NICE VCAT (이 PC)'], ['agent', '결제 에이전트'], ['off', '사용 안 함']]);
+  const cardMode = sel('card.mode', [['niceDll', 'NICE 원본 DLL (32비트)'], ['niceVcat', 'NICE VCAT (HTTP)'], ['agent', '결제 에이전트'], ['off', '사용 안 함']]);
+  const niceHint = h('p', { class:'hint' });
+  const split = switchBox('문화비 전용 승인 · 분리 결제', base.card.cultureSplit === true, { name:'card.cultureSplit' });
   const niceFields = h('div', { class: 'grid2', style: 'grid-column: 1 / -1' },
     field('NICE 부가세', sel('card.vatPolicy', [['server', '플랫폼 금액만 사용'], ['item', '누락 시 강좌별 내세 계산']]), { hint: '기관과 VAN사가 확인한 방식만 선택하세요.' }),
-    h('p', { class: 'hint' }, 'NICE VCAT에서 HTTP 9188을 켜고 카드 리더 연결을 확인합니다. 플랫폼에서 단말기 번호를 조회합니다.'),
+    niceHint,
+    split.el, h('p', { class: 'hint' }, '전용 단말기와 플랫폼의 복수 승인 저장을 확인한 뒤 켜세요. 분리 결제는 일시불로 진행합니다.'),
     field('VCAT 담당 포트', txt('card.readerPort', { pattern:'COM[1-9][0-9]{0,2}' }), { hint:'VCAT에 설정된 실제 포트를 기록합니다.' }),
     field('VCAT 통신 속도', sel('card.readerBaud', [9600,19200,38400,57600,115200].map(n=>[String(n),String(n)]), {'data-type':'num'})));
   const vanSel = sel('card.van', VANS);
@@ -1573,7 +1576,8 @@ function editKioskSettings(id) {
     pfBox.hidden = memberMode.value !== 'platform';
     Object.values(pf).forEach((el) => { el.disabled = memberMode.value !== 'platform'; });
     pfWrite.input.disabled = memberMode.value !== 'platform';
-    niceFields.hidden = cardMode.value !== 'niceVcat';
+    niceFields.hidden = !['niceVcat','niceDll'].includes(cardMode.value);
+    niceHint.textContent = cardMode.value === 'niceDll' ? '기존 COM 설정을 그대로 사용합니다. 원본 NVCAT.dll은 기기에서 지정하세요.' : '해당 PC의 VCAT에서 HTTP 9188을 확인하세요.';
     agentFields.hidden = cardMode.value !== 'agent';
     if (!niceFields.hidden) vanSel.value = 'NICE';
     niceFields.querySelectorAll('select,input').forEach(el => { el.disabled = niceFields.hidden; });

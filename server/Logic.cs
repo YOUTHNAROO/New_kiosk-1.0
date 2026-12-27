@@ -102,8 +102,8 @@ public static partial class KioskLogic
             return "무입력 복귀 시간은 20–600초 사이로 입력해 주세요.";
         if (J.At(b, "printer", "paperWidth") is { } pw && J.Long(pw) is not (58 or 80))
             return "용지 폭은 58 또는 80(mm)이어야 해요.";
-        if (J.At(b, "card", "mode") is { } cm && J.Str(cm) is not ("agent" or "niceVcat" or "off"))
-            return "카드 결제기 연결 방식은 niceVcat, agent, off 중 하나여야 해요.";
+        if (J.At(b, "card", "mode") is { } cm && J.Str(cm) is not ("agent" or "niceVcat" or "niceDll" or "off"))
+            return "카드 결제기 연결 방식은 niceDll, niceVcat, agent, off 중 하나여야 해요.";
         if (J.At(b, "screen", "resultSeconds") is { } rs && J.Long(rs) is not (>= 3 and <= 60))
             return "완료 화면은 3–60초로 설정해 주세요.";
         if (J.At(b, "card", "vatPolicy") is { } policy && J.Str(policy) is not ("server" or "item"))
@@ -112,10 +112,12 @@ public static partial class KioskLogic
             return "VCAT 담당 포트를 확인해 주세요.";
         if (J.At(b, "card", "readerBaud") is { } rb && J.Long(rb) is not (9600 or 19200 or 38400 or 57600 or 115200))
             return "VCAT 통신 속도를 확인해 주세요.";
-        if (J.Str(J.At(b, "card", "mode")) == "niceVcat" && J.Str(J.At(b, "card", "van")) != "NICE")
+        bool nice = J.Str(J.At(b, "card", "mode")) is "niceDll" or "niceVcat";
+        if (J.At(b, "card", "cultureSplit") is { } use && !IsBool(use)) return "문화비 결제 사용 여부를 확인해 주세요.";
+        if (nice && J.Str(J.At(b, "card", "van")) != "NICE")
             return "NICE VCAT의 VAN사는 NICE여야 해요.";
         var ports = new List<string?>();
-        if (J.Str(J.At(b, "card", "mode")) == "niceVcat") ports.Add(J.Str(J.At(b, "card", "readerPort")));
+        if (nice) ports.Add(J.Str(J.At(b, "card", "readerPort")));
         if (J.Str(J.At(b, "printer", "connection")) == "serial" && J.At(b, "printer", "enabled")?.ToString() == "true")
             ports.Add(J.Str(J.At(b, "printer", "port")));
         if (J.Str(J.At(b, "memberCard", "mode")) == "reader" && J.Str(J.At(b, "memberCard", "input")) == "serial")

@@ -43,13 +43,13 @@ public sealed class Devices
 
     public static Devices Create(KioskConfig c) => new()
     {
-        Payment = c.Card.Mode switch { "niceVcat" => new NiceVcat(), "agent" => new AgentPaymentTerminal(c.Card, c.VanName), _ => new OffPaymentTerminal() },
+        Payment = c.Card.Mode switch { "niceDll" => new NiceVcat(c.Card.LocalDll), "niceVcat" => new NiceVcat(), "agent" => new AgentPaymentTerminal(c.Card, c.VanName), _ => new OffPaymentTerminal() },
         Printer = new ReceiptPrinter(c),
         Parking = c.Parking.Mode switch { "api" => new ApiParking(c.Parking), _ => new OffParking() },
         Staff = new StaffCaller(c),
         Member = MemberApi.For(c.Member),
         Group = MemberApi.For(c.GroupDb),
-        Platform = new YouthPlatform(c.Member.Platform ?? new(), c.Card.Mode == "niceVcat" ? c.Card.VatPolicy : null),
+        Platform = new YouthPlatform(c.Member.Platform ?? new(), c.Card.IsNice ? c.Card.VatPolicy : null, c.Card.IsNice && c.Card.CultureSplit),
     };
 
     /// <summary>관리 서버에 보고할 상태: ok · off · error</summary>

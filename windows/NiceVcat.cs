@@ -9,43 +9,10 @@ namespace MapoKiosk;
 
 // VCAT owns the serial port and the signature pad. Only its local HTTP interface is used.
 // Never log request or response bytes. Do not retry ambiguous financial transactions.
-public sealed record NiceSale(string Terminal, int Vat, int Exempt)
+public sealed record NiceSale(string Terminal, int Vat, int Exempt, bool Culture = false)
 {
-    public static NiceSale Prepare(JsonObject settings, JsonArray items, JsonArray quotes, int amount, string taxMode)
-    {
-        static string Value(JsonNode? v) => v is JsonValue ? v.ToString().Trim() : "";
-        string tid = Value(settings["Terminal_ID1"]);
-        if (Value(settings["Van_Gubun"]) != "04" || !ValidTerminal(tid))
-            throw new KioskException("통합플랫폼의 NICE VAN과 일반 단말기 번호를 확인해 주세요.");
-        if (items.Count == 0 || items.Count != quotes.Count) throw new KioskException("결제 품목을 확인해 주세요.");
-        int vat = 0, exempt = 0;
-        for (int i = 0; i < items.Count; i++)
-        {
-            var q = quotes[i]?["quote"];
-            int price = (int)quotes[i]!["amount"]!;
-            string deduction = Value(q?["Deduct_Amount"]);
-            if (deduction != "" && (!int.TryParse(deduction, out var amt) || amt != 0))
-                throw new KioskException("문화비 분리 결제는 안내데스크에서 처리해 주세요.");
-            var taxable = Value(items[i]?["raw"]?["Vat_Yn"]);
-            if (taxable is not ("Y" or "N")) throw new KioskException("강좌의 과세 구분을 확인해 주세요.");
-            if (taxable == "N") exempt = checked(exempt + price);
-            var raw = Value(q?["Vat_Amount"] ?? q?["vat_amount"]);
-            if (!int.TryParse(raw, NumberStyles.None, CultureInfo.InvariantCulture, out int lineVat))
-            {
-                if (raw != "" || taxMode != "item")
-                    throw new KioskException("부가세 금액을 확인하지 못했어요. 안내데스크에 문의해 주세요.");
-                lineVat = taxable == "Y" ? (int)Math.Round(price / 11m, MidpointRounding.AwayFromZero) : 0;
-            }
-            if (lineVat > price || (taxable == "N" && lineVat != 0)) throw new KioskException("강좌별 부가세를 확인해 주세요.");
-            vat = checked(vat + lineVat);
-        }
-        var sale = new NiceSale(tid, vat, exempt);
-        sale.Validate(amount, 0);
-        return sale;
-    }
-
-    static bool ValidTerminal(string tid) => Regex.IsMatch(tid, @"\A[A-Za-z0-9]{10}\z");
-    void Validate(int amount, int months)
+    internal static bool ValidTerminal(string tid) => tid != "0000000000" && Regex.IsMatch(tid, @"\A[A-Za-z0-9]{10}\z");
+    internal void Validate(int amount, int months)
     {
         if (!ValidTerminal(Terminal) || amount <= 0 || Vat < 0 || Exempt < 0 || Exempt > amount || Vat > amount - Exempt ||
             (months != 0 && (amount < 50000 || months is < 2 or > 12)))
@@ -53,6 +20,17 @@ public sealed record NiceSale(string Terminal, int Vat, int Exempt)
     }
 
     public string Packet(int amount, int months, string? original = null, string? originalDate = null)
+    {
+        var fields = Fields(amount, months, original, originalDate);
+        string command = "NICEVCAT\a" + string.Join('\u001c', fields) + "\a";
+        string frame = FormattableString.Invariant($"{command.Length + 12:0000}VCAT    {command.Length:0000}{command}");
+        return Uri.EscapeDataString(frame);
+    }
+
+    public string NativePacket(int amount, int months, string? original = null, string? originalDate = null) =>
+        string.Join('\u001c', Fields(amount, months, original, originalDate), 0, Exempt == 0 ? 11 : 15);
+
+    string?[] Fields(int amount, int months, string? original, string? originalDate)
     {
         Validate(amount, months);
         if (original != null && (!Regex.IsMatch(original, @"\A[A-Za-z0-9]{1,12}\z") ||
@@ -70,9 +48,7 @@ public sealed record NiceSale(string Terminal, int Vat, int Exempt)
         fields[8] = original == null ? null : originalDate![2..];
         fields[9] = Terminal;
         fields[13] = Exempt == 0 ? "" : Exempt.ToString(CultureInfo.InvariantCulture);
-        string command = "NICEVCAT\a" + string.Join('\u001c', fields) + "\a";
-        string frame = FormattableString.Invariant($"{command.Length + 12:0000}VCAT    {command.Length:0000}{command}");
-        return Uri.EscapeDataString(frame);
+        return fields;
     }
 
     public PaymentResult ReadReply(string text, int amount, int months, bool cancel)
@@ -82,6 +58,7 @@ public sealed record NiceSale(string Terminal, int Vat, int Exempt)
         string code = cancel ? "0430" : "0210";
         if (parts.Length < 18 || !Regex.IsMatch(parts[0], @"\A(?:[0-9]{4}VCAT    [0-9]{4})?(?:NICEVCAT\a)?"+code+@"\z") || parts[1] != "10" ||
             !Regex.IsMatch(parts[2], @"\A[0-9]{4}\z")) return Unclear();
+        if (parts[2] != "0000" && (!Matches(parts[3], amount) || parts[14].Trim() != Terminal)) return Unclear();
         if (parts[2] != "0000") return new(false, null, $"NICE 거래가 거절됐어요. 응답 코드 {parts[2]}");
         if (!Matches(parts[3], amount) || !Matches(parts[4], Vat) || !Matches(parts[5], 0) ||
             !Matches(parts[6], months) || parts[14].Trim() != Terminal ||
@@ -100,8 +77,10 @@ public sealed record NiceSale(string Terminal, int Vat, int Exempt)
     public static PaymentResult Unclear() => new(false, null, "거래 결과를 확인하지 못했어요. 재결제하지 말고 직원에게 문의해 주세요.", Uncertain: true);
 }
 
-public sealed class NiceVcat : IPaymentTerminal
+public sealed class NiceVcat(string? dllPath = null) : IPaymentTerminal
 {
+    readonly NiceDll? dll = dllPath == null ? null : new NiceDll(dllPath);
+    public bool Native => dll != null;
     static readonly HttpClient Client = new(new HttpClientHandler { UseProxy = false, AllowAutoRedirect = false, UseCookies = false })
         { Timeout = TimeSpan.FromSeconds(130), MaxResponseContentBufferSize = 32768 };
     static readonly SemaphoreSlim Gate = new(1, 1);
@@ -110,6 +89,20 @@ public sealed class NiceVcat : IPaymentTerminal
 
     public async Task<TestResult> TestAsync(CancellationToken ct)
     {
+        if (dll != null)
+        {
+            try
+            {
+                await dll.CallAsync("", ct);
+                LastError = null;
+                return new(true, "32비트 프로그램에서 원본 NVCAT.dll과 NICEVCAT 함수를 확인했습니다. 승인 거래는 전송하지 않았습니다.");
+            }
+            catch (Exception ex)
+            {
+                LastError = ex is KioskException ? ex.Message : "NICE 32비트 프로그램 실행과 DLL 위치를 확인하세요.";
+                return new(false, LastError);
+            }
+        }
         try
         {
             using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
@@ -124,14 +117,19 @@ public sealed class NiceVcat : IPaymentTerminal
 
     async Task<PaymentResult> Send(NiceSale sale, int amount, int months, CancellationToken ct, string? original = null, string? date = null)
     {
-        var frame = sale.Packet(amount, months, original, date);
+        var frame = dll != null ? sale.NativePacket(amount, months, original, date) : sale.Packet(amount, months, original, date);
         if (!await Gate.WaitAsync(0, ct)) throw new KioskException("카드 거래가 진행 중이에요.");
         try
         {
-            using var content = new StringContent(frame, Encoding.ASCII, "application/x-www-form-urlencoded");
-            using var reply = await Client.PostAsync("http://127.0.0.1:9188/", content, ct);
-            if (!reply.IsSuccessStatusCode) throw new HttpRequestException();
-            var bytes = await reply.Content.ReadAsByteArrayAsync(ct);
+            byte[] bytes;
+            if (dll != null) bytes = await dll.CallAsync(frame, ct);
+            else
+            {
+                using var content = new StringContent(frame, Encoding.ASCII, "application/x-www-form-urlencoded");
+                using var reply = await Client.PostAsync("http://127.0.0.1:9188/", content, ct);
+                if (!reply.IsSuccessStatusCode) throw new HttpRequestException();
+                bytes = await reply.Content.ReadAsByteArrayAsync(ct);
+            }
             Encoding.RegisterProvider(CodePagesEncodingProvider.Instance);
             string text;
             try { text = new UTF8Encoding(false, true).GetString(bytes); }

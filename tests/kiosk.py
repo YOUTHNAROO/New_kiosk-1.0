@@ -52,6 +52,31 @@ with sync_playwright() as p:
  initial=page.locator('.kk-tile:focus').get_attribute('data-service')
  page.keyboard.press('ArrowDown')
  assert page.locator('.kk-tile:focus').get_attribute('data-service')!=initial
+ page.evaluate("periodTest(true,true,20,60,'niceDll')")
+ expect(menu).to_contain_text('재접수 중')
+ page.evaluate('''() => {
+   kiosk.open('retake',{payment:{id:'card',title:'신용·체크카드'}, months:{id:1}, programs:[{id:'course'}],
+     quote:{items:[{name:'수영 강습', amount:66000, months:1}],total:66000,
+       paymentPlan:{regular:33000,culture:33000,vat:6000,exempt:0,cultureVat:3000,cultureExempt:0}}});
+   const {service,ctx}=kiosk.state;
+   ctx.member={name:'검증 회원',id:'TEST'};
+   if(!service.steps.find(x=>x.field==='installment').skipIf(ctx)) throw new Error('split installments');
+   kiosk._goto(service.steps.findIndex(x=>x.type==='review'));
+ }''')
+ expect(page.get_by_text('일반 결제',exact=True)).to_be_visible()
+ expect(page.get_by_text('문화비 결제',exact=True)).to_be_visible()
+ expect(page.get_by_text('포함된 부가세',exact=True)).to_be_visible()
+ expect(page.get_by_text('두 건 결제하고 신청',exact=True)).to_be_visible()
+ snap('split-review')
+ page.evaluate('''() => {
+   const {service,ctx}=kiosk.state;
+   ctx.data.receipt={receiptNo:'TEST',saved:false,partial:true,paymentUnknown:true};
+   kiosk._goto(service.steps.findIndex(x=>x.type==='result'));
+ }''')
+ expect(page.get_by_text('승인 확인 필요',exact=True)).to_be_visible()
+ assert '결제 완료' not in page.locator('.kk-result').inner_text()
+ page.evaluate("kiosk.home()")
+ print('Split amount, VAT, payment warning and partial receipt UI OK')
  print('VCAT retake visibility and keypad navigation OK')
  page.evaluate("periodTest(true,false,21)")
  expect(menu).to_contain_text('접수 시간 안내')

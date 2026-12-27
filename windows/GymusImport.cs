@@ -5,6 +5,28 @@ namespace MapoKiosk;
 
 internal static class GymusImport
 {
+    internal static KioskConfig? SelectDll(IWin32Window owner, ConfigStore store)
+    {
+        using var picker = new OpenFileDialog
+        {
+            Title = "이 PC의 Gymus 원본 NVCAT.dll", Filter = "NICE 가상 단말기|NVCAT.dll",
+            RestoreDirectory = true, CheckFileExists = true, AddToRecent = false,
+            InitialDirectory = Directory.Exists(@"C:\Gymus") ? @"C:\Gymus" : ""
+        };
+        if (picker.ShowDialog(owner) != DialogResult.OK) return null;
+        if (!Path.GetFileName(picker.FileName).Equals("NVCAT.dll", StringComparison.OrdinalIgnoreCase)
+            || picker.FileName.StartsWith(@"\\"))
+            throw new KioskException("로컬 디스크의 NVCAT.dll을 선택해 주세요.");
+        var c = store.Current.Clone();
+        c.Card.LocalDll = picker.FileName;
+        c.Card.Mode = "niceDll";
+        c.Card.Van = "NICE";
+        c.Card.TerminalId = "";
+        c.Member.Platform.Write = false;
+        c.Card.CultureSplit = false;
+        return store.SaveLocal(c);
+    }
+
     internal static KioskConfig? Choose(IWin32Window? owner, ConfigStore store)
     {
         using var picker = new OpenFileDialog
@@ -21,7 +43,8 @@ internal static class GymusImport
         var c = GymusSettings.Import(File.ReadAllBytes(file.FullName), before);
         var printer = c.Printer.Enabled ? $"{c.Printer.Port} · {c.Printer.Baud}bps" : "꺼짐";
         var reader = c.MemberCard.Mode == "reader" ? $"{c.MemberCard.Port} · {c.MemberCard.Baud}bps" : "꺼짐";
-        var card = c.Card.Mode == "niceVcat" ? $"NICE VCAT · {c.Card.ReaderPort} · {c.Card.ReaderBaud}bps (VCAT에서 확인)" : "꺼짐";
+        c.Card.LocalDll = Path.Combine(file.DirectoryName!, "NVCAT.dll");
+        var card = c.Card.IsNice ? $"NICE DLL 32비트 · {c.Card.ReaderPort} · {c.Card.ReaderBaud}bps (원본 설정 유지)" : "꺼짐";
         var warning = c.Member.Platform.Url.StartsWith("http://", StringComparison.OrdinalIgnoreCase)
             ? "\n기존 주소는 HTTP입니다. 기관에서 승인한 보호 회선에서만 적용하세요. 적용하면 조회가 시작됩니다.\n" : "";
         var message = $"시립마포청소년센터 · 116\n통합플랫폼 {c.Member.Platform.Url}\n영수증 {printer}\n회원증 {reader}\n카드 {card}\n" +

@@ -24,17 +24,23 @@ public sealed class PaymentStore
         }
     }
 
-    public JsonObject Add(string approvalNo, int amount, string item, string method, JsonObject? member = null, JsonObject? program = null)
+    public JsonObject Add(string approvalNo, int amount, string item, string method, JsonObject? member = null, JsonObject? program = null, JsonObject? metadata = null)
     {
         var p = new JsonObject
         {
-            ["id"] = "PAY-" + DateTime.Now.ToString("yyMMdd-HHmmss-fff"),
+            ["id"] = "PAY-" + Guid.NewGuid().ToString("N"),
             ["approvalNo"] = approvalNo, ["amount"] = amount, ["item"] = item, ["method"] = method,
             ["approvedAt"] = DateTimeOffset.Now.ToString("o"), ["status"] = "approved",
             ["memberId"] = (string?)member?["id"], ["memberName"] = (string?)member?["name"],
             ["programId"] = (string?)program?["id"], ["programName"] = (string?)program?["name"], ["term"] = (string?)program?["term"],
         };
-        lock (gate) { items.Insert(0, p); Save(); }
+        if (metadata != null)
+            foreach (var (key, value) in metadata) p[key] = value?.DeepClone();
+        lock (gate)
+        {
+            items.Insert(0, p);
+            if (!Save()) throw new KioskException("카드 내역을 저장하지 못했습니다. 직원 확인이 필요합니다.");
+        }
         return p;
     }
 
@@ -48,6 +54,8 @@ public sealed class PaymentStore
             var copy = i.DeepClone().AsObject();
             copy.Remove("nice");
             if (copy["receipt"]?["card"] is JsonObject card) card.Remove("terminalId");
+            if (copy["receipt"]?["cards"] is JsonArray cards)
+                foreach (var slip in cards.OfType<JsonObject>()) slip.Remove("terminalId");
             return (JsonNode)copy;
         }).ToArray());
     }

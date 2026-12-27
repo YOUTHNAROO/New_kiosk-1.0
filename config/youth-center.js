@@ -40,7 +40,8 @@
   /* 주차관제 시스템이 입차 사진을 주면 함께 보여 줌 (관리자 화면 '주차 등록 > 입차 사진 보여 주기') */
   const showPhoto = () => (S().parking || {}).showImage !== false;
 
-  const payments = () => platformOn() && platformWrite() && ['agent', 'niceVcat'].includes(S().card.mode) ? PAYMENTS : [];
+  const splitPayment = c => c.data.quote?.paymentPlan?.culture > 0 && c.data.quote.paymentPlan.regular > 0;
+  const payments = () => platformOn() && platformWrite() && ['agent', 'niceVcat', 'niceDll'].includes(S().card.mode) ? PAYMENTS : [];
   const paidByCard = (c) => !!(c.data.payment && c.data.payment.id !== 'desk' && c.data.quote && c.data.quote.total > 0);
   /* 서울시 청소년시설 통합플랫폼(기존 짐어스 키오스크와 같은 DB) 연동 */
   const platformOn = () => (S().member || {}).mode === 'platform';
@@ -518,7 +519,7 @@
           {
             // 할부: 5만 원 이상 카드 결제 (기존 키오스크: 일시불·2–12개월)
             type: 'choice', field: 'installment', label: '할부', layout: 'chips', columns: 4,
-            skipIf: (c) => !c.data.quote || !paidByCard(c) || c.data.quote.total < 50000,
+            skipIf: (c) => !c.data.quote || !paidByCard(c) || splitPayment(c) || c.data.quote.total < 50000,
             title: '할부 개월을 골라 주세요', desc: '체크카드·지역화폐는 일시불만 돼요.',
             options: INSTALLMENTS,
           },
@@ -529,23 +530,26 @@
               return [['이름', c.member.name],
                 ...q.items.map((x) => [x.name, `${x.months}개월 · ${won(x.amount)}`]),
                 q.items.some((x) => x.discount || x.addDiscount) ? ['할인', won(q.items.reduce((s, x) => s + (x.discount || 0) + (x.addDiscount || 0), 0))] : null,
-                c.data.payment ? ['결제 방법', c.data.payment.title + (c.data.installment && c.data.installment.id > 1 ? ` · ${c.data.installment.title}` : '')] : null,
+                c.data.payment ? ['결제 방법', c.data.payment.title + (!splitPayment(c) && c.data.installment && c.data.installment.id > 1 ? ` · ${c.data.installment.title}` : '')] : null,
+                splitPayment(c) ? ['일반 결제', won(q.paymentPlan.regular)] : null,
+                q.paymentPlan?.culture > 0 ? ['문화비 결제', won(q.paymentPlan.culture)] : null,
+                q.paymentPlan?.vat > 0 ? ['포함된 부가세', won(q.paymentPlan.vat)] : null,
                 ['수강료', won(q.total), { total: true }]];
             },
-            notice: () => ({ title: '접수 안내', items: [enrollCheck().visible ? '통합플랫폼 재접수 매월 ' + enrollCheck().startDay + '일–' + enrollCheck().endDay + '일' : '접수 일정을 다시 확인해 주세요.', `접수 가능 시간 ${ENROLL.hours}`, '공휴일 일정에 따라 신청일이 바뀔 수 있어요.', '할인(감면)은 등록된 회원 정보로 적용돼요. 새로 받을 할인은 1층 안내데스크에서 확인해 주세요.'] }),
-            nextLabel: (c) => (paidByCard(c) ? '결제하고 신청' : '신청하기'),
+            notice: (c) => splitPayment(c) ? { title: '카드 승인이 두 번 진행돼요', items: ['일반 금액과 문화비를 각각 일시불로 결제합니다. 두 번째 승인까지 단말기 안내를 따라 주세요.', '두 번째 결제가 거절되면 첫 번째 승인 취소를 요청합니다. 결과가 불확실하면 직원이 확인합니다.'] } : ({ title: '접수 안내', items: [enrollCheck().visible ? '통합플랫폼 재접수 매월 ' + enrollCheck().startDay + '일–' + enrollCheck().endDay + '일' : '접수 일정을 다시 확인해 주세요.', `접수 가능 시간 ${ENROLL.hours}`, '공휴일 일정에 따라 신청일이 바뀔 수 있어요.', '할인(감면)은 등록된 회원 정보로 적용돼요. 새로 받을 할인은 1층 안내데스크에서 확인해 주세요.'] }),
+            nextLabel: (c) => (paidByCard(c) ? splitPayment(c) ? '두 건 결제하고 신청' : '결제하고 신청' : '신청하기'),
             busyLabel: (c) => (paidByCard(c) ? '단말기에 카드를 꽂아 주세요' : '신청하는 중'),
             onNext: async (c, a) => {
               const status = enrollCheck(); if (!status.open) throw new Error(status.message);
               c.data.receipt = await a.reEnroll({ member: c.member, programs: c.data.programs, months: c.data.months.id, quote: c.data.quote,
-                payment: c.data.payment, installment: c.data.installment ? c.data.installment.id : 0 });
+                payment: c.data.payment, installment: !splitPayment(c) && c.data.installment ? c.data.installment.id : 0 });
             },
           },
           {
-            type: 'result', tone: 'info', title: (c) => c.data.receipt.saved ? '재수강 신청을 마쳤어요' : '안내데스크에서 확인해 주세요',
-            message: (c) => (c.data.receipt.paymentUnknown ? '승인 여부를 확인할 수 없어요. 재결제하지 말고 직원에게 접수번호를 알려 주세요.' : !c.data.receipt.saved ? '등록 결과를 확인하지 못했어요. 다시 결제하지 마시고 직원에게 접수번호를 알려 주세요.' : c.data.receipt.printed ? '영수증을 챙겨 주세요.' : '영수증이 필요하시면 안내데스크에 문의해 주세요.'),
+            type: 'result', tone: 'info', title: (c) => c.data.receipt.reversed ? '첫 번째 승인을 취소했어요' : c.data.receipt.saved ? '재수강 신청을 마쳤어요' : '안내데스크에서 확인해 주세요',
+            message: (c) => (c.data.receipt.reconcile ? '승인은 완료됐지만 플랫폼 전표를 확인하지 못했어요. 다시 결제하지 말고 직원에게 접수번호를 알려 주세요.' : c.data.receipt.reversed ? '두 번째 결제가 거절되어 신청이 완료되지 않았습니다.' : c.data.receipt.partial ? '일부 승인이 남아 있을 수 있어요. 다시 결제하지 말고 직원에게 접수번호를 알려 주세요.' : c.data.receipt.paymentUnknown ? '승인 여부를 확인할 수 없어요. 재결제하지 말고 직원에게 접수번호를 알려 주세요.' : !c.data.receipt.saved ? '등록 결과를 확인하지 못했어요. 다시 결제하지 마시고 직원에게 접수번호를 알려 주세요.' : c.data.receipt.printed ? '영수증을 챙겨 주세요.' : '영수증이 필요하시면 안내데스크에 문의해 주세요.'),
             rows: (c) => [['접수번호', c.data.receipt.receiptNo], ['강좌', c.data.quote.items.length > 1 ? `${c.data.quote.items[0].name} 외 ${c.data.quote.items.length - 1}건` : c.data.quote.items[0].name],
-              ['결제', c.data.receipt.paymentUnknown ? '승인 확인 필요' : c.data.quote.total === 0 ? '무료' : `${won(c.data.quote.total)} 결제 완료`]],
+              ['결제', c.data.receipt.reversed ? '승인 취소됨' : c.data.receipt.partial || c.data.receipt.paymentUnknown ? '승인 확인 필요' : c.data.quote.total === 0 ? '무료' : `${won(c.data.quote.total)} 결제 완료`]],
           },
         ],
       },

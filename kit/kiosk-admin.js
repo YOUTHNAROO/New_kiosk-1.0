@@ -71,8 +71,9 @@
       { key: 'printer.business.tel', label: '영수증 · 전화', type: 'text', kbd: 'en', showIf: (s) => s.printer.enabled },
     ], test: { target: 'printer', label: '테스트 출력' }, custom: 'receiptPreview' },
     { id: 'card', icon: 'card', title: '카드 결제기', desc: '재수강 수강료를 받는 카드 결제기예요. 결제 대행사(VAN) 프로그램과 연결해요.', fields: [
-      { key: 'card.mode', eng: true, label: '연결 방식', type: 'choice', options: [['niceVcat', 'NICE VCAT (이 PC)'], ['agent', '결제 에이전트'], ['off', '사용 안 함']], help: '사용 안 함이면 결제 방법에서 카드·지역화폐 카드가 사라져요.' },
-      { key: 'card.vatPolicy', eng: true, label: 'NICE 부가세', type: 'choice', options: [['server', '플랫폼 금액만 사용'], ['item', '누락 시 강좌별 내세 계산']], showIf: (s) => s.card.mode === 'niceVcat', help: '기관과 VAN사가 확인한 방식만 사용하세요. VCAT에서 HTTP 9188과 리더 포트를 확인하세요.' },
+      { key: 'card.mode', eng: true, label: '연결 방식', type: 'choice', options: [['niceDll', 'NICE 원본 DLL (32비트)'], ['niceVcat', 'NICE VCAT (HTTP)'], ['agent', '결제 에이전트'], ['off', '사용 안 함']], help: '사용 안 함이면 결제 방법에서 카드·지역화폐 카드가 사라져요.' },
+      { key: 'card.vatPolicy', eng: true, label: 'NICE 부가세', type: 'choice', options: [['server', '플랫폼 금액만 사용'], ['item', '누락 시 강좌별 내세 계산']], showIf: (s) => ['niceDll','niceVcat'].includes(s.card.mode), help: '기관과 VAN사가 확인한 방식만 사용하세요. 원본 DLL 방식은 VCAT 설정을 바꾸지 않아요.' },
+      { key: 'card.cultureSplit', eng: true, label: '문화비 전용 승인 · 분리 결제', type: 'toggle', showIf: s => ['niceDll','niceVcat'].includes(s.card.mode), help: '문화비 전용 단말기 번호와 플랫폼의 복수 승인 저장을 확인한 뒤 켜세요. 분리 결제는 일시불로 진행합니다.' },
       { key: 'card.agentUrl', eng: true, label: '결제 에이전트 주소', type: 'text', placeholder: 'http://127.0.0.1:8090', showIf: (s) => s.card.mode === 'agent' },
       { key: 'card.van', eng: true, label: 'VAN사', type: 'choice', showIf: (s) => s.card.mode === 'agent',
         options: [['KICC', '한국정보통신(KICC)'], ['NICE', 'NICE정보통신'], ['KIS', 'KIS정보통신'], ['KSNET', 'KSNET'], ['SMARTRO', '스마트로'], ['KOCES', '코세스(KOCES)'], ['JTNET', 'JTNet'], ['DAOU', '다우데이타'], ['ETC', '기타']] },
@@ -116,7 +117,7 @@
     if (!(idle >= 20 && idle <= 600)) return ['basic', '처음 화면으로 돌아가는 시간은 20–600초로 정해 주세요.'];
     { const r = Number(s.screen.resultSeconds == null ? 15 : s.screen.resultSeconds); if (!(r >= 3 && r <= 60)) return ['basic', '완료 화면 시간은 3–60초로 정해 주세요.']; }
     if (!url(s.server.url)) return ['server', '관리 서버의 HTTPS 주소를 확인하세요.'];
-    if (s.card.mode === 'niceVcat') s.card.van = 'NICE';
+    if (['niceDll','niceVcat'].includes(s.card.mode)) s.card.van = 'NICE';
     if (s.card.mode === 'agent' && (!s.card.agentUrl || !url(s.card.agentUrl))) return ['card', '결제 에이전트 주소를 http:// 로 적어 주세요.'];
     if (s.parking.mode === 'api' && (!s.parking.apiUrl || !url(s.parking.apiUrl))) return ['parking', '주차관제 API 주소를 http:// 로 적어 주세요.'];
     { const m = Number(s.parking.memberMinutes); if (!(m >= 10 && m <= 1440)) return ['parking', '회원 무료 주차 시간은 10–1440분으로 적어 주세요.']; }
@@ -678,7 +679,7 @@
         manual: ['통합플랫폼 취소 필요', 'rejected'] };
       const cancel = async (p) => {
         const ok = await kiosk.confirm({ title: `${won(p.amount)} 결제를 취소할까요?`, message: `${p.item} · 승인번호 ${p.approvalNo}. 결제기에서 카드를 넣으라고 나오면 결제한 카드를 넣어 주세요. `
-          + (p.platform ? `카드 결제만 취소돼요. 통합플랫폼 수강 등록(거래번호 ${p.receiptNo || '-'})은 짐어스 관리 프로그램에서 따로 취소해 주세요.` : '취소하면 회원관리 시스템에도 알려요.'), okLabel: '결제 취소', cancelLabel: '닫기' });
+          + (p.split ? '선택한 승인 한 건만 취소합니다. 같은 거래번호의 다른 승인도 확인하세요. ' : '') + (p.platform ? `카드 결제만 취소돼요. 통합플랫폼 수강 등록(거래번호 ${p.receiptNo || '-'})은 짐어스 관리 프로그램에서 따로 취소해 주세요.` : '취소하면 회원관리 시스템에도 알려요.'), okLabel: '결제 취소', cancelLabel: '닫기' });
         if (!ok) return;
         try { const r = await kiosk.busy(store.cancelPayment(p.id), '결제를 취소하는 중'); kiosk.toast((r && r.message) || '결제를 취소했어요.'); }
         catch (e) { kiosk.toast(e.message || '결제를 취소하지 못했어요.'); }

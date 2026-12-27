@@ -278,6 +278,11 @@
         btn('데이터 폴더 열기', () => run(env, () => env.store.eng('openFolder', { which: 'data' }), '여는 중'), 'ghost'))),
       card(label('기존 Gymus에서 전환'),
         help('이 PC에서 Gymus.ini를 선택해 통합플랫폼 키, 프린터, 회원증 리더와 NICE 가상 단말기 설정을 가져옵니다. 기기 위치와 배치도는 유지되고 플랫폼 저장은 꺼집니다.'),
+        btn('NVCAT.dll만 지정하기', async () => {
+          if (!await ask(env, { title: '원본 DLL 방식으로 바꿀까요?', message: '이 PC에서 기존 NVCAT.dll을 선택합니다. 플랫폼 저장과 문화비 결제는 꺼집니다. 단말기 설정은 바뀌지 않습니다.', okLabel: '파일 선택' })) return;
+          const result = await run(env, () => env.store.eng('selectNiceDll', {}, 600000), '파일 확인 중');
+          if (result?.settings) { env.R.apply(result.settings); env.finish(); }
+        }, 'secondary'),
         btn('Gymus.ini 가져오기', async () => {
           const result = await run(env, () => env.store.eng('importGymus', {}, 600000), '설정 확인 중');
           if (result?.settings) { env.R.apply(result.settings); env.finish(); }

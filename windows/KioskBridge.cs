@@ -54,7 +54,7 @@ public sealed class KioskBridge(MainForm form, CoreWebView2 core, KioskSettings 
 
     async Task<object?> HandleAsync(string cmd, JsonObject a)
     {
-        using var cts = new CancellationTokenSource(TimeSpan.FromMinutes(3));
+        using var cts = new CancellationTokenSource(TimeSpan.FromMinutes(cmd == "platform.retakePay" ? 8 : 3));
         var ct = cts.Token;
         var c = cfg.Current;
         if (cmd.StartsWith("engineer.")) return await EngineerAsync(cmd["engineer.".Length..], a, c);
@@ -200,10 +200,12 @@ public sealed class KioskBridge(MainForm form, CoreWebView2 core, KioskSettings 
                 if ((string?)p["status"] != "approved") throw new KioskException("이미 취소된 결제예요.");
                 int amt = (int?)p["amount"] ?? 0;
                 if ((bool?)p["cancelPending"] == true) throw new KioskException("취소 진행 또는 결과 미확인 거래입니다. 단말기에서 상태를 확인해 주세요.");
-                if ((p["nice"] != null) != (c.Card.Mode == "niceVcat")) throw new KioskException("원승인과 같은 연결 방식에서 취소해 주세요.");
+                if ((p["nice"] != null) != c.Card.IsNice) throw new KioskException("원승인과 같은 연결 방식에서 취소해 주세요.");
                 var pid = (string?)p["id"] ?? "";
                 var terminal = devices().Payment;
-                if (terminal is NiceVcat nv && !(await nv.TestAsync(ct)).Ok) throw new KioskException("VCAT 연결을 확인해 주세요.");
+                if (p["nice"] is JsonObject origin && ((string?)origin["mode"] ?? "niceVcat") != c.Card.Mode)
+                    throw new KioskException("원승인 때 사용한 NICE 연동 방식에서 취소해 주세요.");
+                if (terminal is NiceVcat nv && !(await nv.TestAsync(ct)).Ok) throw new KioskException("NICE 연결을 확인해 주세요.");
                 if (!payments.BeginCancellation(pid)) throw new KioskException("취소 상태를 확인하지 못했습니다. 단말기에서 확인해 주세요.");
                 CancelResult cr;
                 var top = form.TopMost;
@@ -218,13 +220,20 @@ public sealed class KioskBridge(MainForm form, CoreWebView2 core, KioskSettings 
                 payments.MarkCancelled((string?)p["id"] ?? "");
                 Log.Info("관리자 화면에서 결제 취소 완료");
                 // 취소전표: 결제 때 영수증이 남아 있으면 같은 내용으로, 없으면 결제 기록으로
-                var cr2 = (p["receipt"] as JsonObject)?.DeepClone() as JsonObject ?? new JsonObject
+                var cr2 = ((bool?)p["split"] == true ? null : p["receipt"]?.DeepClone() as JsonObject) ?? new JsonObject
                 {
                     ["title"] = "결제 영수증", ["receiptNo"] = (string?)p["receiptNo"],
                     ["member"] = new JsonObject { ["name"] = (string?)p["memberName"], ["id"] = (string?)p["memberId"] },
                     ["items"] = new JsonArray(new JsonObject { ["name"] = (string?)p["item"], ["qty"] = "1", ["amount"] = amt }), ["total"] = amt,
                     ["card"] = new JsonObject { ["approvalNo"] = (string?)p["approvalNo"], ["approvedAt"] = DateTimeOffset.TryParse((string?)p["approvedAt"], out var at) ? at.ToString("yyyy-MM-dd HH:mm:ss") : "", ["amount"] = amt, ["installment"] = (int?)p["installment"] ?? 0 },
                 };
+                if (p["nice"] is JsonObject original)
+                {
+                    cr2["vat"] = (int?)original["vat"] ?? 0;
+                    cr2["taxFree"] = (int?)original["exempt"] ?? 0;
+                    cr2["supply"] = amt - (int)cr2["vat"]! - (int)cr2["taxFree"]!;
+                    cr2["card"]!["culture"] = (bool?)original["culture"] == true;
+                }
                 cr2["cancel"] = true;
                 _ = devices().Printer.PrintAsync(cr2, null, CancellationToken.None);
                 var sync = await NotifyMemberCancelAsync(payments.Get((string?)p["id"] ?? "") ?? p, c, ct);
@@ -346,6 +355,26 @@ public sealed class KioskBridge(MainForm form, CoreWebView2 core, KioskSettings 
                 if (d.Payment is OffPaymentTerminal) throw new KioskException("결제기 설정을 확인해 주세요.");
                 if (d.Payment is NiceVcat vcat && !(await vcat.TestAsync(ct)).Ok)
                     throw new KioskException("카드 단말기에 연결할 수 없어요. 안내데스크에서 신청해 주세요.");
+                var ids = new List<string>();
+                string registration = "";
+                int current = 0, count = 0;
+                async Task<bool> ReverseFirst()
+                {
+                    if (ids.Count != 1 || d.Payment is not NiceVcat || payments.Get(ids[0]) is not JsonObject first ||
+                        !payments.BeginCancellation(ids[0])) return false;
+                    var wasTop = form.TopMost;
+                    try
+                    {
+                        PushEvent("payment.progress", new { reversing = true });
+                        form.TopMost = false;
+                        var answer = await d.Payment.CancelAsync((string)first["approvalNo"]!, (int)first["amount"]!,
+                            (string)first["approvedAt"]!, ct, first);
+                        if (answer.Cancelled) payments.MarkCancelled(ids[0]);
+                        else if (!answer.Uncertain) payments.Set(ids[0], new JsonObject { ["cancelPending"] = false });
+                        return answer.Cancelled;
+                    }
+                    finally { if (!form.IsDisposed) form.TopMost = wasTop; }
+                }
                 var res = await d.Platform.RetakePayAsync(member, items, inst, (int?)a["expectedTotal"] ?? -1,
                     async (amount, installment, sale) =>
                     {
@@ -354,27 +383,37 @@ public sealed class KioskBridge(MainForm form, CoreWebView2 core, KioskSettings 
                         try
                         {
                             if (sale != null) form.TopMost = false;
+                            PushEvent("payment.progress", new { current, count, amount, culture = sale?.Culture == true });
                             r = await d.Payment.ApproveAsync(amount, title, ct, installment, sale);
                         }
                         finally { if (!form.IsDisposed && sale != null) form.TopMost = top; }
                         if (r.Approved)
                         {
-                            var rec = payments.Add(r.ApprovalNo ?? "", amount, title, (string?)a["methodTitle"] ?? "카드", new JsonObject { ["id"] = (string?)member["id"], ["name"] = (string?)member["name"] }, new JsonObject { ["name"] = title });
-                            payments.Set((string?)rec["id"] ?? "", new JsonObject
-                            {
-                                ["installment"] = installment, ["platform"] = true, ["cardName"] = (string?)r.Detail?["cardName"] ?? "",
-                                ["nice"] = sale == null ? null : new JsonObject { ["terminal"] = sale.Terminal, ["vat"] = sale.Vat, ["exempt"] = sale.Exempt, ["date"] = (string?)r.Detail?["approvalDate"] }
-                            });
+                            var label = sale?.Culture == true ? "문화비" : count > 1 ? "일반" : "";
+                            var method = (string?)a["methodTitle"] ?? "카드";
+                            var rec = payments.Add(r.ApprovalNo ?? "", amount, title, label == "" ? method : method + " · " + label,
+                                new JsonObject { ["id"] = (string?)member["id"], ["name"] = (string?)member["name"] },
+                                new JsonObject { ["name"] = title }, new JsonObject
+                                {
+                                    ["receiptNo"] = registration, ["platformSaved"] = false, ["split"] = count > 1,
+                                    ["installment"] = installment, ["platform"] = true, ["cardName"] = (string?)r.Detail?["cardName"] ?? "",
+                                    ["nice"] = sale == null ? null : new JsonObject
+                                    {
+                                        ["terminal"] = sale.Terminal, ["vat"] = sale.Vat, ["exempt"] = sale.Exempt,
+                                        ["date"] = (string?)r.Detail?["approvalDate"], ["mode"] = c.Card.Mode, ["culture"] = sale.Culture
+                                    }
+                                });
+                            ids.Add((string)rec["id"]!);
                         }
                         return r;
                     },
-                    (receipt, business) => d.Printer.PrintAsync(receipt, business, CancellationToken.None), ct);
-                // 결제 기록에 플랫폼 거래번호·영수증을 붙여 둠 (결제 내역·다시 출력·취소전표·관리 웹 결제 현황)
-                var approvalNo = (string?)res["approvalNo"] ?? "";
-                if (approvalNo.Length > 0)
+                    (receipt, business) => d.Printer.PrintAsync(receipt, business, CancellationToken.None), ct,
+                    a["paymentPlan"] as JsonObject, ReverseFirst, (number, index, length) => { registration = number; current = index; count = length; });
+                foreach (var id in ids)
                 {
-                    payments.Attach(approvalNo, (string?)res["receiptNo"], res["receipt"] as JsonObject);
-                    payments.SetByApproval(approvalNo, new JsonObject { ["platformSaved"] = (bool?)res["saved"] ?? false });
+                    var fields = new JsonObject { ["platformSaved"] = (bool?)res["saved"] ?? false };
+                    if (res["receipt"] != null) fields["receipt"] = res["receipt"]!.DeepClone();
+                    payments.Set(id, fields);
                 }
                 server.Kick();
                 res.Remove("receipt");
@@ -510,6 +549,12 @@ public sealed class KioskBridge(MainForm form, CoreWebView2 core, KioskSettings 
             case "logs": return new { text = EngineerTools.Tail((string?)a["file"], (int?)a["lines"] ?? 300) };
             case "queues":
                 return new { refunds = refunds.Counts(), guestbook = guestbook.Counts(), payments = payments.Counts(), ads = server.CachedAds().Count, server = server.Status, dataDir = KioskSettings.DataDir };
+            case "selectNiceDll":
+            {
+                await Task.Yield();
+                var updated = GymusImport.SelectDll(form, cfg);
+                return new { ok = true, settings = updated?.Masked() };
+            }
             case "importGymus":
             {
                 await Task.Yield();

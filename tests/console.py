@@ -60,7 +60,9 @@ with sync_playwright() as p:
  assert not page.locator('[name="card.agentUrl"]').is_visible()
  page.locator('[name="card.mode"]').select_option('agent')
  assert page.locator('[name="card.agentUrl"]').is_visible() and not reader.is_visible()
- page.locator('[name="card.mode"]').select_option('niceVcat')
+ page.locator('[name="card.mode"]').select_option('niceDll')
+ assert reader.is_visible() and page.get_by_text('기존 COM 설정',exact=False).is_visible()
+ page.locator('[name="card.cultureSplit"]').evaluate("el => el.click()")
  assert page.locator('[name="card.vatPolicy"]').input_value()=='server'
  assert page.locator('[name="card.van"]').input_value()=='NICE'
  page.locator('[name="screen.idleSeconds"]').fill('20')
@@ -70,9 +72,9 @@ with sync_playwright() as p:
  assert response.value.ok
  assert heartbeat()['settings']['member']['platform']['limitRetake'] is False
  saved=heartbeat()['settings']
- assert saved['card']['mode']=='niceVcat' and saved['card']['van']=='NICE' and saved['card']['readerBaud']==9600
+ assert saved['card']['mode']=='niceDll' and saved['card']['cultureSplit'] is True and saved['card']['van']=='NICE' and saved['card']['readerBaud']==9600
  assert saved['screen']['idleSeconds']==20 and saved['screen']['resultSeconds']==3
- for bad in [{'vatPolicy':'guess'}, {'readerPort':'COM0'}, {'mode':'niceVcat','van':'KICC'}]:
+ for bad in [{'cultureSplit':'yes'}, {'mode':'niceDll','van':'KICC'}, {'vatPolicy':'guess'}, {'readerPort':'COM0'}, {'mode':'niceVcat','van':'KICC'}]:
   assert a.put('/api/kiosks/QA-1/settings',data={'card':bad}).status==400
  assert a.put('/api/kiosks/QA-1/settings',data={
     'memberCard':{'input':'serial','mode':'reader','port':'COM1'},
@@ -197,7 +199,7 @@ with sync_playwright() as p:
  package=os.environ.get('KIOSK_APP_PACKAGE')
  if package:
   payload=Path(package).read_bytes()
-  res=a.post('/api/releases',multipart={'kind':'app','version':'1.5.2','file':{'name':'app.zip','mimeType':'application/zip','buffer':payload}},timeout=100000)
+  res=a.post('/api/releases',multipart={'kind':'app','version':'1.5.3','file':{'name':'app.zip','mimeType':'application/zip','buffer':payload}},timeout=100000)
   assert res.ok, res.text()[:200]
   app=res.json()
   deploy(app,['QA-2'])

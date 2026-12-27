@@ -127,6 +127,58 @@ var selected = await localTerminal.RetakeListAsync("M", ct);
 selected[0]!["months"] = 1;
 await Reject(() => new YouthPlatform(config, "server").RetakeQuoteAsync("M", selected, ct));
 Check((await localTerminal.RetakeQuoteAsync("M", selected, ct)).Count == 1, "VCAT preflight with item policy");
+var splitClient = new YouthPlatform(config, "item", true);
+api.Deduction = 4000;
+api.Calls.Clear();
+await Reject(() => localTerminal.RetakeQuoteAsync("M", selected, ct));
+api.Special = "";
+await Reject(() => splitClient.RetakeQuoteAsync("M", selected, ct));
+api.Special = "TESTTEST01";
+await Reject(() => splitClient.RetakeQuoteAsync("M", selected, ct));
+api.Special = "TESTTEST02";
+var preview = (await splitClient.RetakeQuoteAsync("M", selected, ct))[0]!["paymentPlan"]!.AsObject();
+Check((int)preview["regular"]! == 8000 && (int)preview["culture"]! == 4000 && (int)preview["vat"]! == 1091, "preflight allocation");
+int undo = 0, sent = 0, issued = 0;
+Task<JsonObject> Split(string failure, JsonObject? summary)
+{
+    api.Calls.Clear();
+    api.Approvals.Clear();
+    sent = undo = issued = 0;
+    return splitClient.RetakePayAsync(member, items, 0, 12000, (amount, _, sale) =>
+    {
+        ++sent;
+        if (sent == 2 && failure == "timeout") return Task.FromResult(NiceSale.Unclear());
+        if (sent == 2 && failure != "") return Task.FromResult(new PaymentResult(false, null, "declined"));
+        return Task.FromResult(new PaymentResult(true, "A" + sent, null, new JsonObject { ["terminalId"] = sale!.Terminal }));
+    }, (receipt, _) => { if (receipt["cards"] is JsonArray list && list.Count == 2) issued++; return Task.FromResult(true); },
+        ct, summary, () => { undo++; return Task.FromResult(failure != "cancelUnclear"); });
+}
+await Reject(() => Split("", null));
+api.Deduction = 5000;
+await Reject(() => Split("", preview));
+Check(sent == 0 && api.Count("Insert_Save_Data_Multi") == 0, "changed split rejected before insert");
+api.Deduction = 4000;
+var confirmed = await Split("", preview);
+Check((bool?)confirmed["saved"] == true && issued == 1 && sent == 2 && undo == 0 &&
+    api.Count("Insert_Save_Data_Multi") == 1 && api.Count("approval_insert") == 2 && api.Count("Update_Save_Data") == 1 &&
+    api.Approvals[0].Contains("approval_amount=8000") && api.Approvals[0].Contains("terminal_id=TESTTEST01") &&
+    api.Approvals[1].Contains("approval_amount=4000") && api.Approvals[1].Contains("terminal_id=TESTTEST02"), "two approvals under one registration");
+api.Fault = "mismatch";
+var mismatch = await Split("", preview);
+Check((bool?)mismatch["reconcile"] == true && sent == 2 && issued == 0 && undo == 0, "unbalanced split receipt requires staff review");
+api.Fault = "";
+var declined = await Split("decline", preview);
+Check((bool?)declined["reversed"] == true && undo == 1 && sent == 2 && issued == 0 &&
+    api.Count("approval_insert") == 0 && api.Count("kiosk_member_cancel") == 1, "confirmed reversal only");
+var pending = await Split("cancelUnclear", preview);
+Check((bool?)pending["partial"] == true && undo == 1 && issued == 0 && api.Count("kiosk_member_cancel") == 0, "reversal failure");
+var timed = await Split("timeout", preview);
+Check((bool?)timed["paymentUnknown"] == true && (bool?)timed["partial"] == true && issued == 0 && sent == 2 && undo == 0 &&
+    api.Count("approval_insert") == 0 && api.Count("kiosk_member_cancel") == 0, "second timeout never triggers reversal");
+api.Deduction = 12000;
+var full = (await splitClient.RetakeQuoteAsync("M", selected, ct))[0]!["paymentPlan"]!.AsObject();
+Check((bool?)(await Split("", full))["saved"] == true && sent == 1 && api.Approvals.Single().Contains("terminal_id=TESTTEST02"), "culture-only charge");
+api.Deduction = 0;
 api.Fault = "wrongCenter";
 await Reject(() => new YouthPlatform(config).RetakeListAsync("M", ct));
 Console.WriteLine("Platform periods, closing times, holiday, polling, quote validation, write gate, approval, receipt, member, entry and refund order OK");
@@ -165,7 +217,7 @@ local.Member.Platform.Write = true;
 var merged = GymusSettings.Import(System.Text.Encoding.UTF8.GetBytes(ini), local);
 Check(merged.Kiosk.Location == "B1" && local.Member.Platform.Write && !merged.Member.Platform.Write &&
       merged.Member.Platform.ApiKey == "unit" && merged.Masked().Member.Platform.ApiKey == "" && merged.Masked().PlatformConfigured == true, "import and masking");
-Check(merged.Card.Mode == "niceVcat" && merged.Card.Van == "NICE" && merged.Card.ReaderPort == "COM5" && merged.Printer.Port == "COM1" &&
+Check(merged.Card.Mode == "niceDll" && merged.Card.Van == "NICE" && merged.Card.ReaderPort == "COM5" && merged.Printer.Port == "COM1" &&
       merged.MemberCard.Port == "COM2" && merged.MemberCard.Mode == "reader" && merged.Screen.IdleSeconds == 20 && merged.Screen.ResultSeconds == 3, "ports and timing");
 var remote = merged.Masked();
 remote.Member.Platform.Url = "https://invalid.example";
@@ -174,6 +226,9 @@ Check(remote.Member.Platform.ApiKey == "", "credential not transferred to a diff
 foreach (var malformed in new[] { ini.Replace("PORT=2", "PORT=1"), ini.Replace("116", "123"), ini.Replace("dW5pdA==", "!"), ini.Replace("SERIAL", "USB") })
     await Reject(() => Task.FromResult(GymusSettings.Import(System.Text.Encoding.UTF8.GetBytes(malformed), local)));
 var sale = new NiceSale("TESTTEST01", 1000, 0);
+Check(NativeFrame.Valid(sale.NativePacket(11000, 0)) && NativeFrame.Valid(sale.NativePacket(11000, 0, "TEST", "20261227")) &&
+    !NativeFrame.Valid(sale.NativePacket(11000, 0).Replace("0200", "9999")), "x86 command and cancellation validation");
+Check(sale.NativePacket(11000, 0).Split('\u001c').Length == 11 && !sale.NativePacket(11000, 0).Contains("NICEVCAT"), "raw DLL frame");
 var frame = Uri.UnescapeDataString(sale.Packet(11000, 0));
 Check(int.Parse(frame[..4]) == frame.Length-4 && int.Parse(frame[12..16]) == frame.Length-16 && frame[16..].StartsWith("NICEVCAT\a0200"), "VCAT header");
 var cancel = Uri.UnescapeDataString(sale.Packet(11000, 0, "TEST", "20261227")).Split('\u001c');
@@ -191,22 +246,37 @@ Check(sale.ReadReply("",11000,0,false).Uncertain, "missing response");
 var setting = new JsonObject { ["Van_Gubun"] = "04", ["Terminal_ID1"] = "TESTTEST01" };
 var lines = new JsonArray(new JsonObject { ["raw"] = new JsonObject { ["Vat_Yn"] = "Y" } });
 var bill = new JsonArray(new JsonObject { ["quote"] = new JsonObject(), ["amount"] = 11000 });
-await Reject(() => Task.FromResult(NiceSale.Prepare(setting, lines, bill, 11000,"server")));
-Check(NiceSale.Prepare(setting, lines, bill, 11000,"item").Vat == 1000, "configured tax");
+await Reject(() => Task.FromResult(NicePlan.Prepare(setting, lines, bill, 11000,"server",false)));
+Check(NicePlan.Prepare(setting, lines, bill, 11000,"item",false).Vat == 1000, "configured tax");
 bill[0]!["quote"]!["Vat_Amount"] = 1000;
-Check(NiceSale.Prepare(setting, lines, bill, 11000,"server").Vat == 1000, "explicit tax");
+Check(NicePlan.Prepare(setting, lines, bill, 11000,"server",false).Vat == 1000, "explicit tax");
 bill[0]!["quote"]!["Deduct_Amount"] = 1000;
-await Reject(() => Task.FromResult(NiceSale.Prepare(setting, lines, bill, 11000,"server")));
+await Reject(() => Task.FromResult(NicePlan.Prepare(setting, lines, bill, 11000,"server",false)));
+setting["Deduct_Use_Yn"] = "Y";
+setting["Terminal_Culture"] = "TESTTEST02";
+lines.Add(new JsonObject { ["raw"] = new JsonObject { ["Vat_Yn"] = "N" } });
+bill.Add(new JsonObject { ["amount"] = 3300, ["quote"] = new JsonObject { ["Deduct_Amount"] = 3300, ["Vat_Amount"] = 0 } });
+var mixed = NicePlan.Prepare(setting,lines,bill,14300,"server",true);
+Check(mixed.Charges.Length == 2 && mixed.Vat == 1000 && mixed.Exempt == 3300 && mixed.Charges[1].Amount == 4300 &&
+    mixed.Charges[1].Sale is { Culture: true, Vat: 91, Exempt: 3300 } &&
+    mixed.Charges.All(x => NativeFrame.Valid(x.Sale!.NativePacket(x.Amount,0))), "tax and exempt shares preserved");
+foreach (var bad in new[] { "-1", "3301", "0.1", "foo" })
+{
+    bill[1]!["quote"]!["Deduct_Amount"] = bad;
+    await Reject(() => Task.FromResult(NicePlan.Prepare(setting,lines,bill,14300,"item",true)));
+}
+Console.WriteLine("Native packet, tax allocation, split and single approvals, stale quote, reversal and uncertain recovery OK");
 var scratch = Directory.CreateTempSubdirectory("kiosk-check-");
 try
 {
     KioskSettings.DataDir = scratch.FullName;
     var store = new ConfigStore(new KioskSettings());
+    merged.Card.LocalDll = @"C:\Gymus\NVCAT.dll";
     store.SaveLocal(merged);
     var disk = JsonNode.Parse(File.ReadAllText(ConfigStore.FilePath))!;
     Check((string?)disk["member"]?["platform"]?["apiKey"] == "" && (string?)disk["localPlatformKey"] == "protected", "isolated local key slot");
     var restored = new ConfigStore(new KioskSettings()).Current;
-    Check(restored.Member.Platform.ApiKey == "unit" && !JsonSerializer.Serialize(restored.Masked()).Contains("protected"), "restored key remains local");
+    Check(restored.Card.LocalDll == merged.Card.LocalDll && !JsonSerializer.Serialize(restored.Masked()).Contains("NVCAT.dll") && restored.Member.Platform.ApiKey == "unit" && !JsonSerializer.Serialize(restored.Masked()).Contains("protected"), "restored key remains local");
     var ledger = new PaymentStore();
     var row = ledger.Add("TEST", 11000, "lesson", "card");
     string id = (string)row["id"]!;
@@ -228,6 +298,9 @@ Console.WriteLine("Gymus settings, secret isolation, ports, VCAT packet, tax, de
 
 sealed class Handler : HttpMessageHandler
 {
+    public List<string> Approvals = [];
+    public string Special = "";
+    public int Deduction;
     public int From = 20, To = 25, Holiday;
     public string Time = "", Fault = "";
     public List<string> Calls = [];
@@ -236,6 +309,7 @@ sealed class Handler : HttpMessageHandler
     {
         var op = request.RequestUri!.Segments.Last();
         Calls.Add(op);
+        if (op == "approval_insert") Approvals.Add(request.Content!.ReadAsStringAsync(ct).GetAwaiter().GetResult());
         if (Fault == "unauthorizedInsert" && op == "Insert_Save_Data_Multi")
             return Task.FromResult(new HttpResponseMessage(HttpStatusCode.Unauthorized));
         if (op == Fault && op == "approval_insert") throw new HttpRequestException();
@@ -249,11 +323,12 @@ sealed class Handler : HttpMessageHandler
             "repayment_term" => new { Rerequisition_start_day = From.ToString("00"), Rerequisition_end_day = To.ToString("00") },
             "center_holiday_check" => new { cnt = Holiday.ToString() },
             "date_time" => new { TO_DATE = Time },
-            "system_setting" => new { Van_Gubun = Fault == "wrongVan" ? "00" : "04", Terminal_ID1 = "TESTTEST01" },
+            "system_setting" => new { Van_Gubun = Fault == "wrongVan" ? "00" : "04", Terminal_ID1 = "TESTTEST01", Deduct_Use_Yn = "Y", Terminal_Culture = Special },
             "repayment_member_valid_list" => new { Vat_Yn = "Y", Sales_Code = "S", Trs_No = "T", Trs_Seq = "1", Unit_Price = "12000", Month_Qty = "01", Start_Date = "20261101", End_Date = "20261130" },
             "repayment_recalc" => new { Member_Code = Fault == "otherMember" ? "X" : "M", Sales_Code = "S", Unit_Price = "12000",
-                Receive_Amount = Fault == "amount" ? (int?)null : 12000, Month_Qty = "01", Start_Date = "20261101", End_Date = "20261130" },
+                Deduct_Amount = Deduction, Receive_Amount = Fault == "amount" ? (int?)null : 12000, Month_Qty = "01", Start_Date = "20261101", End_Date = "20261130" },
             "trs_no" => new { State = 1 },
+            "CF_Receipt_Print" when Deduction > 0 => new { trs_no = "202610200001", receive_amount = 12000, card_amount = Fault == "mismatch" ? 8000 : 12000, vat_amount = 1091 },
             _ => null
         };
         object payload = op == Fault ? new { } : op == "p"

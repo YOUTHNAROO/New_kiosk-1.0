@@ -164,6 +164,9 @@ public sealed class KioskConfig
         public string ReaderPort { get; set; } = "COM5";
         public int ReaderBaud { get; set; } = 9600;
         public string VatPolicy { get; set; } = "server";
+        public bool CultureSplit { get; set; }
+        [JsonIgnore] public string LocalDll { get; set; } = "";
+        [JsonIgnore] public bool IsNice => Mode is "niceVcat" or "niceDll";
     }
     public sealed class ParkingPart
     {
@@ -209,6 +212,7 @@ public sealed class KioskConfig
     /// <summary>들어온 값의 비밀값이 비어 있으면 지금 값을 그대로 둠</summary>
     public void KeepSecretsFrom(KioskConfig current)
     {
+        if (string.IsNullOrEmpty(Card.LocalDll)) Card.LocalDll = current.Card.LocalDll;
         if (string.IsNullOrEmpty(Server.DeviceKey)) Server.DeviceKey = current.Server.DeviceKey;
         if (string.IsNullOrEmpty(Screen.AdminPin)) Screen.AdminPin = current.Screen.AdminPin;
         if (string.IsNullOrEmpty(Parking.ApiKey)) Parking.ApiKey = current.Parking.ApiKey;
@@ -237,18 +241,18 @@ public sealed class KioskConfig
         if (Screen.IdleSeconds is < 20 or > 600) return "처음 화면으로 돌아가는 시간은 20–600초로 정해 주세요.";
         if (!string.IsNullOrEmpty(Screen.AdminPin) && (Screen.AdminPin is "0000" or "1357" || !Regex.IsMatch(Screen.AdminPin, @"^[0-9]{4}$"))) return "관리자 PIN은 0000과 1357을 제외한 숫자 4자리예요.";
         if (Screen.ResultSeconds is < 3 or > 60) return "완료 화면은 3~60초로 설정해 주세요.";
-        if (Card.Mode is not ("agent" or "niceVcat" or "off") || Parking.Mode is not ("api" or "off") ||
+        if (Card.Mode is not ("agent" or "niceVcat" or "niceDll" or "off") || Parking.Mode is not ("api" or "off") ||
             GroupDb.Mode is not ("api" or "off") || MemberCard.Mode is not ("reader" or "off"))
             return "지원하지 않는 기기 연동 방식이에요.";
         if (!string.IsNullOrWhiteSpace(Server.Url) && !ServerClient.Trusted(Server.Url))
             return "관리 서버는 HTTPS 주소를 사용해 주세요. 같은 PC에서만 HTTP를 쓸 수 있어요.";
         if (!Url(Server.Url) || !Url(StaffCall.Url)) return "주소는 http:// 로 시작해야 해요.";
-        if (Card.Mode == "niceVcat" && (Card.VatPolicy is not ("server" or "item") || Card.Van != "NICE" || !Regex.IsMatch(Card.ReaderPort ?? "", @"^COM[1-9][0-9]{0,2}$") || !Bauds.Contains(Card.ReaderBaud)))
+        if (Card.IsNice && (Card.VatPolicy is not ("server" or "item") || Card.Van != "NICE" || !Regex.IsMatch(Card.ReaderPort ?? "", @"^COM[1-9][0-9]{0,2}$") || !Bauds.Contains(Card.ReaderBaud)))
             return "NICE VCAT와 연결할 카드 리더 설정을 확인해 주세요.";
         var ports = new List<string>();
         if (MemberCard.Mode == "reader" && MemberCard.Input == "serial") ports.Add(MemberCard.Port);
         if (Printer.Enabled && Printer.Connection == "serial") ports.Add(Printer.Port);
-        if (Card.Mode == "niceVcat") ports.Add(Card.ReaderPort!);
+        if (Card.IsNice) ports.Add(Card.ReaderPort!);
         if (ports.Distinct(StringComparer.OrdinalIgnoreCase).Count() != ports.Count) return "장치별로 다른 COM 포트를 지정해 주세요.";
         if (Card.Mode == "agent" && (string.IsNullOrWhiteSpace(Card.AgentUrl) || !Url(Card.AgentUrl))) return "결제 에이전트 주소를 http:// 로 적어 주세요.";
         if (Parking.Mode == "api" && (string.IsNullOrWhiteSpace(Parking.ApiUrl) || !Url(Parking.ApiUrl))) return "주차관제 API 주소를 http:// 로 적어 주세요.";
@@ -332,6 +336,7 @@ public sealed class ConfigStore
                 var disk = JsonNode.Parse(File.ReadAllText(FilePath));
                 loaded = disk?.Deserialize<KioskConfig>(KioskConfig.Json);
                 protectedKey = (string?)disk?["localPlatformKey"];
+                if (loaded != null) loaded.Card.LocalDll = (string?)disk?["localNiceDll"] ?? "";
             }
         }
         catch (Exception ex) { Log.Error("kiosk-settings.json을 읽지 못해 기본값으로 시작합니다", ex); }
@@ -408,6 +413,7 @@ public sealed class ConfigStore
         var disk = c.Clone();
         disk.Member.Platform.ApiKey = "";
         var json = JsonSerializer.SerializeToNode(disk, KioskConfig.Json)!.AsObject();
+        json["localNiceDll"] = c.Card.LocalDll;
         json["localPlatformKey"] = LocalPlatformKey.Protect(c.Member.Platform.ApiKey ?? "");
         File.WriteAllText(tmp, json.ToJsonString(KioskConfig.Json));
         File.Move(tmp, FilePath, overwrite: true);
