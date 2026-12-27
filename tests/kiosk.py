@@ -51,8 +51,14 @@ with sync_playwright() as p:
  thumbs=signing.locator('.fg-room-photo')
  expect(thumbs).to_have_count(1)
  expect(thumbs).to_have_attribute('src','assets/room-desk.jpg')
- expect(signing.locator('.fg-rooms button')).to_have_count(2)
- signing.locator('.fg-rooms button').first.tap()
+ expect(signing.locator('.fg-rooms .fg-room-main')).to_have_count(2)
+ expect(signing.locator('.fg-photo-open')).to_have_count(1)
+ thumbs.tap()
+ preview=signing.get_by_role('dialog',name='1층 청소년자유공간(콤마) 사진')
+ expect(preview.locator('img')).to_have_attribute('src','assets/room-desk.jpg')
+ expect(signing.locator('.fg-walk')).to_have_count(0)
+ preview.get_by_role('button',name='길찾기').tap()
+ expect(preview).to_have_count(0)
  expect(signing.locator('.fg-walk-head')).to_contain_text('콤마')
  signing.close()
  print('Screen, pad, unknown device and QR payment instructions OK')
@@ -300,29 +306,55 @@ with sync_playwright() as p:
  tap('현재 층 안내')
  expect(page.locator('.fg-route')).to_have_count(4)
  tap('안내 닫기')
- expect(page.locator('.fg-rooms button')).to_have_count(2)
+ expect(page.locator('.fg-rooms .fg-room-main')).to_have_count(2)
  photos=page.locator('.fg-rooms img')
  expect(photos).to_have_count(2)
- assert photos.evaluate_all('imgs=>imgs.every(i=>i.naturalWidth>0 && i.x>i.parentElement.querySelector("span").getBoundingClientRect().right)')
- assert page.locator('.fg-rooms button').first.bounding_box()['width']>940
- assert page.locator('.fg-rooms button').first.get_attribute('aria-label')=='청소년자유공간(콤마)'
+ assert photos.evaluate_all('imgs=>imgs.every(i=>i.naturalWidth>0 && i.x>i.closest(".fg-room-row").querySelector(".fg-room-main span").getBoundingClientRect().right)')
+ assert page.locator('.fg-room-row').first.bounding_box()['width']>940
+ assert page.locator('.fg-rooms .fg-room-main').first.get_attribute('aria-label')=='청소년자유공간(콤마)'
  assert page.locator('.fg-pages b').inner_text()=='1 / 14'
  def fits():
   overflow=page.evaluate('''()=>[...document.querySelectorAll('.kk-step__body,.fg-detail,.fg-title,.fg-tray,.fg-tray button,.fg-sheet,.fg-sheet button,.fg-controls,.fg-quick,.fg-pager,.fg-rooms,.fg-walk-panel,.fg-direction,.fg-itinerary,.fg-walk-head')].filter(e=>e.offsetWidth&& (e.scrollWidth>e.clientWidth+2 || e.scrollHeight>e.clientHeight+2)).map(e=>[e.className,e.textContent.slice(0,25),e.scrollWidth-e.clientWidth,e.scrollHeight-e.clientHeight])''')
   assert not overflow,overflow
  fits()
+ # The right-hand photo is independent of the room's route button.
+ preview=page.locator('.fg-photo-dialog')
+ opener=page.get_by_role('button',name='청소년자유공간(콤마) 사진 크게 보기')
+ photos.first.tap()
+ expect(preview).to_be_visible()
+ expect(page.locator('.fg-walk')).to_have_count(0)
+ large=preview.locator('img')
+ large.evaluate('i=>i.decode()')
+ assert large.evaluate("i=>i.naturalWidth>=i.clientWidth && i.clientWidth>900 && getComputedStyle(i).objectFit==='contain'")
+ close=preview.get_by_role('button',name='닫기')
+ expect(close).to_be_focused()
+ page.keyboard.press('Tab')
+ expect(preview.get_by_role('button',name='길찾기')).to_be_focused()
+ page.keyboard.press('Tab')
+ expect(close).to_be_focused()
+ snap('photo-viewer')
+ close.tap()
+ expect(preview).to_have_count(0)
+ expect(opener).to_be_focused()
  # Swipe changes pages without selecting the room below the finger.
  box=page.locator('.fg-rooms').bounding_box()
  for i in range(10):
-  pts=[dict(x=box['x']+box['width']*.81-i*60,y=box['y']+box['height']/2,id=1)]
+  pts=[dict(x=box['x']+box['width']*.81-i*60,y=box['y']+box['height']/4,id=1)]
   cdp.send('Input.dispatchTouchEvent',dict(type='touchMove' if i else 'touchStart',touchPoints=pts))
  cdp.send('Input.dispatchTouchEvent',dict(type='touchEnd',touchPoints=[]))
  page.wait_for_timeout(200)
  assert page.locator('.fg-pages b').inner_text()=='2 / 14'
  tap('목록 펼치기')
- expect(page.locator('.fg-rooms button')).to_have_count(8)
+ expect(page.locator('.fg-rooms .fg-room-main')).to_have_count(8)
  assert page.locator('.fg-pages b').inner_text()=='1 / 4'
+ expect(preview).to_have_count(0)
  fits();snap('expanded')
+ photos.last.tap()
+ expect(preview).to_be_visible()
+ page.keyboard.press('Escape')
+ expect(preview).to_have_count(0)
+ expect(page.locator('.fg[data-expanded=true]')).to_be_visible()
+ assert page.locator('.fg-pages b').inner_text()=='1 / 4'
  tap('지도 보기')
  assert page.locator('.fg-pages b').inner_text()=='2 / 14'
  expect(page.locator('.fg-3d')).to_be_visible()
@@ -330,7 +362,7 @@ with sync_playwright() as p:
  tap('이전 목록')
  tap('화장실 바로 찾기');page.wait_for_timeout(620)
  expect(page.locator('.fg-match')).to_have_count(2)
- expect(page.locator('.fg-rooms button')).to_have_count(2)
+ expect(page.locator('.fg-rooms .fg-room-main')).to_have_count(2)
  snap('amenity')
  page.locator('.fg-match').first.tap()
  assert '화장실' in page.locator('.fg-detail').inner_text()
@@ -424,6 +456,12 @@ with sync_playwright() as p:
  print('same floor, animated segments, elevator, stairs, pause, replay and escape handoff OK')
  for mode in ['low','text','contrast']:page.locator('[data-pref="'+mode+'"]').tap()
  tap('1F');tap('목록 펼치기');fits()
+ photos.first.tap()
+ expect(preview).to_be_visible()
+ assert preview.evaluate('d=>d.getBoundingClientRect().bottom<=innerHeight && d.scrollHeight<=d.clientHeight+1')
+ page.touchscreen.tap(20,300)
+ expect(preview).to_have_count(0)
+ expect(opener).to_be_focused()
  tap('다음 목록');fits()
  tap('지도 보기')
  assert page.locator('.fg-pages b').inner_text()=='5 / 14'
@@ -434,7 +472,7 @@ with sync_playwright() as p:
   while True:
    fits()
    assert 'EPS' not in page.locator('.fg-rooms').inner_text()
-   visited+=page.locator('.fg-rooms button').count()
+   visited+=page.locator('.fg-rooms .fg-room-main').count()
    if page.get_by_label('다음 목록',exact=True).is_disabled():break
    tap('다음 목록')
  assert visited==82,visited

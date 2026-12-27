@@ -2173,17 +2173,20 @@ async function roomThumbnail(file) {
     img.src = src;
     try { await img.decode(); } catch { throw new Error('사진을 열 수 없습니다. 다른 파일을 선택하세요.'); }
     const canvas = document.createElement('canvas');
-    const scale = Math.min(1, 640 / img.naturalWidth, 640 / img.naturalHeight);
-    canvas.width = Math.max(1, Math.round(img.naturalWidth * scale));
-    canvas.height = Math.max(1, Math.round(img.naturalHeight * scale));
-    const ctx = canvas.getContext('2d', {alpha:false});
-    ctx.fillStyle = '#fff';
-    ctx.fillRect(0,0,canvas.width,canvas.height);
-    ctx.imageSmoothingQuality = 'high';
-    ctx.drawImage(img,0,0,canvas.width,canvas.height);
-    for (const quality of [0.87, 0.74, 0.58, 0.45]) {
-      const encoded = canvas.toDataURL('image/jpeg',quality);
-      if (encoded.startsWith('data:image/jpeg;base64,') && encoded.length < 128 * 1024) return encoded;
+    // Prefer enough detail for the kiosk viewer while keeping the existing 96 KiB cache limit.
+    for (const edge of [1152, 960, 640]) {
+      const scale = Math.min(1, edge / Math.max(img.naturalWidth, img.naturalHeight));
+      canvas.width = Math.max(1, Math.round(img.naturalWidth * scale));
+      canvas.height = Math.max(1, Math.round(img.naturalHeight * scale));
+      const ctx = canvas.getContext('2d', {alpha:false});
+      ctx.fillStyle = '#fff';
+      ctx.fillRect(0,0,canvas.width,canvas.height);
+      ctx.imageSmoothingQuality = 'high';
+      ctx.drawImage(img,0,0,canvas.width,canvas.height);
+      for (const quality of [0.87, 0.78, 0.70, 0.60, 0.50]) {
+        const encoded = canvas.toDataURL('image/jpeg',quality);
+        if (encoded.startsWith('data:image/jpeg;base64,') && encoded.length < 128 * 1024) return encoded;
+      }
     }
     throw new Error('사진을 줄이지 못했습니다. 더 작은 사진을 선택하세요.');
   } finally { URL.revokeObjectURL(src); }
@@ -2229,7 +2232,7 @@ async function pageRoomPhotos(main, ctx) {
     const version = data.version;
     const file = input({type:'file',accept:'image/jpeg,image/png,image/webp',required:true});
     const shot = preview(room.label,source(room));
-    const caption = h('p',{class:'hint'},'목록에서 보이는 비율입니다. 사진 중앙에 공간이 잘 보이는 가로 사진을 권장합니다.');
+    const caption = h('p',{class:'hint'},'목록에서는 사진 중앙이 보입니다. 방문객이 사진을 누르면 전체가 보입니다.');
     let image, run=0;
     file.onchange = async () => {
       const current = ++run;

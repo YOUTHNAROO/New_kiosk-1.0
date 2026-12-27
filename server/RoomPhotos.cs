@@ -42,7 +42,7 @@ public sealed class RoomPhotos
         if (bytes.Length is < 32 or > RoomPhotoManifest.MaxBytes || bytes[0] != 0xff ||
             bytes[1] != 0xd8 || bytes[2] != 0xff || bytes[^2] != 0xff || bytes[^1] != 0xd9) return false;
         using var s = new MemoryStream(bytes) { Position = 2 };
-        try { return ImageInfo.Jpeg(s) is (> 0 and <= 640, > 0 and <= 640); }
+        try { return ImageInfo.Jpeg(s) is (> 0 and <= 1152, > 0 and <= 1152); }
         catch (IOException) { return false; }
     }
 
@@ -59,7 +59,7 @@ public sealed class RoomPhotos
             byte[] bytes;
             try { bytes = Convert.FromBase64String(J.Str(body?["image"]) ?? ""); }
             catch (FormatException) { return Http.Error(400,"사진을 읽지 못했습니다."); }
-            if (!IsThumbnail(bytes)) return Http.Error(400,"640픽셀, 96KB 이하의 JPEG 썸네일이 필요합니다.");
+            if (!IsThumbnail(bytes)) return Http.Error(400,"긴 변 1,152픽셀, 96KB 이하의 JPEG 사진이 필요합니다.");
             next = new(RoomPhotoManifest.Digest(bytes),bytes);
         }
         else if (action == "hide") next = new("",[]);

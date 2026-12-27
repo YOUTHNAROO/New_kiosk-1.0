@@ -152,11 +152,14 @@ with sync_playwright() as p:
  rid='v2-1F-4'
  for bad in ['broken','QUJD','/9j/2Q==']:
   assert a.put(photos+'/'+rid,data={'version':'0','action':'upload','image':bad}).status==400
- # Tests use the logo as a temporary upload in a disposable server, never in the release.
+ # Exercise a viewer-sized image through the console and device cache API.
  row=page.get_by_role('article',name='1F 세미나실',exact=True)
  row.get_by_text('사진 등록',exact=True).click()
- page.get_by_label('사진 파일').set_input_files('assets/mapo-logo.png')
- page.get_by_alt_text('새 사진 미리보기').wait_for()
+ page.get_by_label('사진 파일').set_input_files('assets/room-comma.jpg')
+ preview=page.get_by_alt_text('새 사진 미리보기')
+ preview.wait_for()
+ preview.evaluate("img=>img.decode()")
+ assert preview.evaluate("img=>900<img.naturalWidth && img.naturalWidth<=1152")
  page.get_by_role('button',name='사진 저장').click()
  row.get_by_text('직접 등록',exact=True).wait_for(timeout=5000)
  saved=a.get(device,headers=hdr).json()
@@ -165,6 +168,7 @@ with sync_playwright() as p:
  address=device+'/'+rid+'/'+saved['photos'][rid]
  assert a.get(address).status==401
  raw=a.get(address,headers=hdr)
+ assert len(raw.body())<=96*1024
  assert raw.headers['content-type']=='image/jpeg' and hashlib.sha256(raw.body()).hexdigest().upper()==saved['photos'][rid]
  assert a.put(photos+'/'+rid,data={'version':'0','action':'reset'}).status==409
  row.get_by_text('사진 삭제',exact=True).click()
@@ -299,7 +303,7 @@ with sync_playwright() as p:
  package=os.environ.get('KIOSK_APP_PACKAGE')
  if package:
   payload=Path(package).read_bytes()
-  res=a.post('/api/releases',multipart={'kind':'app','version':'1.5.8','file':{'name':'app.zip','mimeType':'application/zip','buffer':payload}},timeout=100000)
+  res=a.post('/api/releases',multipart={'kind':'app','version':'1.5.9','file':{'name':'app.zip','mimeType':'application/zip','buffer':payload}},timeout=100000)
   assert res.ok, res.text()[:200]
   app=res.json()
   deploy(app,['QA-2'])

@@ -93,17 +93,9 @@
     return item.words.some((s) => normalize(s).includes(t) || (/^[ㄱ-ㅎ]+$/.test(t) && initial(s).includes(t)));
   }
   const roomColor = (r) => source.roomPaint(r.raw) || '#bac4db';
-  function roomImage(r) {
+  function roomPhoto(r) {
     const photos = global.KioskKit.roomPhotos || {};
-    const src = Object.hasOwn(photos, r.photoKey) ? photos[r.photoKey] : r.photo;
-    if (!src) return null;
-    return h('img', {
-      class: 'fg-room-photo',
-      alt: r.name + ' 사진',
-      src,
-      draggable: 'false',
-      onerror: (event) => event.currentTarget.remove(),
-    });
+    return Object.hasOwn(photos, r.photoKey) ? photos[r.photoKey] : r.photo;
   }
   const floorLabel = (id) => (id[0] === 'B' ? '지하 ' + id.slice(1) + '층' : id.replace('F', '층'));
   const dot = (r) => h('i', { class: 'fg-dot', '--color': roomColor(r), 'aria-hidden': 'true' });
@@ -659,6 +651,78 @@
         draw();
         pager.querySelector('.fg-size')?.focus({ preventScroll: true });
       }
+      let dismissPhoto = null;
+      function showPhoto(trigger, r, f, label, src) {
+        if (dismissPhoto || sheet) return;
+        const { root, layer } = api.kiosk;
+        const background = [...root.children].filter((el) => el !== layer && !el.inert);
+        const close = button('닫기', () => dismissPhoto(), { class: 'kk-btn kk-btn--secondary' }, icon('close'), '닫기');
+        const go = button(
+          '길찾기',
+          () => {
+            dismissPhoto(false);
+            choose(r, f);
+            walkPanel.querySelector('button:enabled')?.focus({ preventScroll: true });
+          },
+          { class: 'kk-btn kk-btn--primary' },
+          icon('pin'),
+          '길찾기',
+        );
+        const dialog = h(
+          'section',
+          { class: 'fg-photo-dialog', role: 'dialog', 'aria-modal': 'true', 'aria-label': floorLabel(f.id) + ' ' + label + ' 사진' },
+          h('h2', null, h('span', null, f.id), label),
+          h('img', { src, alt: label + ' 사진', draggable: 'false' }),
+          h('div', { class: 'kk-modal__actions' }, close, go),
+        );
+        const overlay = h('div', { class: 'kk-scrim fg-photo-overlay' }, dialog);
+        dismissPhoto = (restoreFocus = true) => {
+          overlay.remove();
+          background.forEach((el) => { el.inert = false; });
+          dismissPhoto = null;
+          if (restoreFocus) trigger.focus({ preventScroll: true });
+        };
+        overlay.onclick = (e) => {
+          if (e.target === overlay) dismissPhoto();
+        };
+        overlay.onkeydown = (e) => {
+          if (e.key === 'Escape') {
+            e.preventDefault();
+            dismissPhoto();
+          } else if (e.key === 'Tab') {
+            e.preventDefault();
+            (e.target === close ? go : close).focus();
+          }
+        };
+        background.forEach((el) => { el.inert = true; });
+        layer.append(overlay);
+        close.focus({ preventScroll: true });
+      }
+      function roomRow(r, i) {
+        const f = floor;
+        const label = roomLabel(f, r);
+        const main = button(
+          label,
+          () => choose(r, f, !!filter),
+          { class: 'fg-room-main', 'aria-pressed': String(r === active) },
+          filter && !unavailable ? h('b', null, i + 1) : dot(r),
+          h('span', null, label),
+          icon('next'),
+        );
+        if (filter) return main;
+        const row = h('div', { class: 'fg-room-row' }, main);
+        const src = roomPhoto(r);
+        if (!src) return row;
+        const open = button(
+          label + ' 사진 크게 보기',
+          () => showPhoto(open, r, f, label, src),
+          { class: 'fg-photo-open', 'aria-haspopup': 'dialog' },
+          h('img', { class: 'fg-room-photo', src, alt: label + ' 사진', draggable: 'false', onerror: () => open.remove() }),
+          icon('expand'),
+        );
+        row.append(open);
+        return row;
+      }
       function directory() {
         const found = items(),
           count = pageSize(),
@@ -686,22 +750,7 @@
             : null,
           pages > 1 ? pageButtons(page, pages, turn) : null,
         ]);
-        fill(
-          list,
-          found
-            .slice(page * count, (page + 1) * count)
-            .map((r, i) =>
-              button(
-                roomLabel(floor, r),
-                () => choose(r, floor, !!filter),
-                { 'aria-pressed': String(r === active) },
-                filter && !unavailable ? h('b', null, i + 1) : dot(r),
-                h('span', null, roomLabel(floor, r)),
-                !filter ? roomImage(r) : null,
-                icon('next'),
-              ),
-            ),
-        );
+        fill(list, found.slice(page * count, (page + 1) * count).map(roomRow));
       }
       let swipe = null,
         blockClick = false;
@@ -932,6 +981,7 @@
       api.onLeave(() => {
         pause();
         observer.disconnect();
+        dismissPhoto?.(false);
         sheet?.remove();
         scene?.dispose();
       });

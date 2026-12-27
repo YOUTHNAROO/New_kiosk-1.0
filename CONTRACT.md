@@ -135,7 +135,7 @@
 ### 공간 사진
 
 - 인증된 운영자 콘솔의 `GET /api/room-photos`는 `{version, photos}`를 반환합니다. 키는 `v2-1F-9`처럼 도면 버전, 층, 원본에서 이름이 있는 공간의 0부터 시작하는 순서로 구성합니다. 도면 순서 변경 시 버전과 `shared/RoomPhotos.cs`를 함께 검토합니다. EPS는 등록 대상에서 제외합니다.
-- `PUT /api/room-photos/{id}`는 현재 `version`과 `action`을 받습니다. `upload`에는 가로와 세로가 각각 640픽셀 이내이며 최대 96KB인 JPEG의 Base64 문자열을 `image`로 전송합니다. `hide`는 빈 해시로 표시하고 `reset`은 키를 지웁니다. 없는 키는 기본 사진을 사용합니다. 이전 버전으로 변경을 요청하면 409입니다.
+- `PUT /api/room-photos/{id}`는 현재 `version`과 `action`을 받습니다. `upload`에는 가로와 세로가 각각 1,152픽셀 이내이며 최대 96KB인 JPEG의 Base64 문자열을 `image`로 전송합니다. `hide`는 빈 해시로 표시하고 `reset`은 키를 지웁니다. 없는 키는 기본 사진을 사용합니다. 이전 버전으로 변경을 요청하면 409입니다.
 - 기기는 `roomPhotoVersion`이 바뀌면 기기 키로 `GET /api/kiosk/room-photos`를 조회합니다. 새 사진만 `GET /api/kiosk/room-photos/{id}/{hash}`에서 받아 SHA-256을 확인합니다. 콘솔은 `GET /api/room-photos/{id}/{hash}`를 사용합니다. 저장 파일을 읽을 수 없으면 버전은 null이며 사진 API는 503입니다. 사진은 기기 설정과 출구 동기화에서 분리됩니다.
 - Windows 앱은 `roomPhotos.get`과 `roomPhotos.changed`로 공간 ID와 로컬 이미지 주소를 전달합니다. 실제 경로는 기기 미디어 폴더의 rooms 하위에 둡니다.
 
@@ -146,7 +146,7 @@
 ```json
 {
   "kioskId": "KIOSK-01", "name": "1층 로비 키오스크", "location": "1층 로비",
-  "appVersion": "1.5.8", "webVersion": "bundled",
+  "appVersion": "1.5.9", "webVersion": "bundled",
   "screen": "home", "uptimeSec": 3600, "updateStatus": null,
   "devices": { "printer": "ok", "card": "off", "signature": "off", "parking": "off" },
   "settings": { "...KioskSettings, 비밀값은 빈 문자열": "" }
