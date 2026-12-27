@@ -164,6 +164,7 @@ public sealed class KioskBridge(MainForm form, CoreWebView2 core, KioskSettings 
                     "server" => await ServerClient.TestAsync(t),
                     "printer" => await d.Printer.TestAsync(ct),
                     "card" => await d.Payment.TestAsync(ct),
+                    "seoulPay" or "zeroPay" => await new VoucherTerminal(t, (string)a["target"]!).CheckAsync(ct),
                     "parking" => await d.Parking.TestAsync(ct),
                     "staff" => await d.Staff.TestAsync(ct),
                     "member" => t.Member.Mode == "platform" ? await d.Platform.TestAsync(ct) : await d.Member.TestAsync(ct),
@@ -200,21 +201,28 @@ public sealed class KioskBridge(MainForm form, CoreWebView2 core, KioskSettings 
                 if ((string?)p["status"] != "approved") throw new KioskException("이미 취소된 결제예요.");
                 int amt = (int?)p["amount"] ?? 0;
                 if ((bool?)p["cancelPending"] == true) throw new KioskException("취소 진행 또는 결과 미확인 거래입니다. 단말기에서 상태를 확인해 주세요.");
-                if ((p["nice"] != null) != c.Card.IsNice) throw new KioskException("원승인과 같은 연결 방식에서 취소해 주세요.");
+                VoucherTerminal? voucher = null;
+                if (p["voucher"] is JsonObject originalVoucher)
+                {
+                    voucher = new VoucherTerminal(c, (string?)p["paymentMethod"] ?? "");
+                    if (!voucher.Owns(originalVoucher) || !(await voucher.CheckAsync(ct)).Ok)
+                        throw new KioskException("원승인 상품권 가맹점과 연결을 확인해 주세요.");
+                }
+                if (voucher == null && (p["nice"] != null) != c.Card.IsNice) throw new KioskException("원승인과 같은 연결 방식에서 취소해 주세요.");
                 var pid = (string?)p["id"] ?? "";
                 var terminal = devices().Payment;
                 if (p["nice"] is JsonObject origin && ((string?)origin["mode"] ?? "niceVcat") != c.Card.Mode)
                     throw new KioskException("원승인 때 사용한 NICE 연동 방식에서 취소해 주세요.");
-                if (terminal is NiceVcat nv && !(await nv.TestAsync(ct)).Ok) throw new KioskException("NICE 연결을 확인해 주세요.");
+                if (voucher == null && terminal is NiceVcat nv && !(await nv.TestAsync(ct)).Ok) throw new KioskException("NICE 연결을 확인해 주세요.");
                 if (!payments.BeginCancellation(pid)) throw new KioskException("취소 상태를 확인하지 못했습니다. 단말기에서 확인해 주세요.");
                 CancelResult cr;
                 var top = form.TopMost;
                 try
                 {
-                    if (terminal is NiceVcat) form.TopMost = false;
-                    cr = await terminal.CancelAsync((string?)p["approvalNo"] ?? "", amt, (string?)p["approvedAt"] ?? "", ct, p);
+                    if (voucher != null || terminal is NiceVcat) form.TopMost = false;
+                    cr = voucher != null ? await voucher.CancelAsync(p, ct) : await terminal.CancelAsync((string?)p["approvalNo"] ?? "", amt, (string?)p["approvedAt"] ?? "", ct, p);
                 }
-                finally { if (!form.IsDisposed && terminal is NiceVcat) form.TopMost = top; }
+                finally { if (!form.IsDisposed && (voucher != null || terminal is NiceVcat)) form.TopMost = top; }
                 if (!cr.Uncertain && !cr.Cancelled) payments.Set(pid, new JsonObject { ["cancelPending"] = false });
                 if (!cr.Cancelled) throw new KioskException(cr.Message ?? "결제를 취소하지 못했어요.");
                 payments.MarkCancelled((string?)p["id"] ?? "");
@@ -227,7 +235,8 @@ public sealed class KioskBridge(MainForm form, CoreWebView2 core, KioskSettings 
                     ["items"] = new JsonArray(new JsonObject { ["name"] = (string?)p["item"], ["qty"] = "1", ["amount"] = amt }), ["total"] = amt,
                     ["card"] = new JsonObject { ["approvalNo"] = (string?)p["approvalNo"], ["approvedAt"] = DateTimeOffset.TryParse((string?)p["approvedAt"], out var at) ? at.ToString("yyyy-MM-dd HH:mm:ss") : "", ["amount"] = amt, ["installment"] = (int?)p["installment"] ?? 0 },
                 };
-                if (p["nice"] is JsonObject original)
+                cr2["paymentMethod"] = p["paymentMethod"]?.DeepClone();
+                if ((p["nice"] ?? p["voucher"]) is JsonObject original)
                 {
                     cr2["vat"] = (int?)original["vat"] ?? 0;
                     cr2["taxFree"] = (int?)original["exempt"] ?? 0;
@@ -240,10 +249,6 @@ public sealed class KioskBridge(MainForm form, CoreWebView2 core, KioskSettings 
                 server.Kick(); // 관리 웹 '결제 현황'에 바로 반영
                 return new { ok = true, message = $"{cr.Message ?? "결제를 취소했어요."} {sync}".Trim() };
             }
-            case "payment.attach":
-                payments.Attach((string?)a["approvalNo"] ?? "", (string?)a["receiptNo"], a["receipt"] as JsonObject);
-                server.Kick();
-                return new { ok = true };
             case "payment.reprint":
             {
                 var p = payments.Get((string?)a["id"] ?? "") ?? throw new KioskException("결제 기록을 찾지 못했어요.");
@@ -340,9 +345,23 @@ public sealed class KioskBridge(MainForm form, CoreWebView2 core, KioskSettings 
             case "platform.retakeQuote":
             {
                 var d = devices();
-                if (d.Payment is NiceVcat vcat && !(await vcat.TestAsync(ct)).Ok)
-                    throw new KioskException("카드 단말기에 연결할 수 없어요. 안내데스크에서 신청해 주세요.");
-                return await d.Platform.RetakeQuoteAsync((string?)a["memberCode"] ?? "", a["items"] as JsonArray ?? [], ct);
+                var quotes = await d.Platform.RetakeQuoteAsync((string?)a["memberCode"] ?? "", a["items"] as JsonArray ?? [], ct);
+                var methods = new JsonArray();
+                bool regular = (int?)quotes[0]?["paymentPlan"]?["culture"] == 0;
+                if (d.Payment is not OffPaymentTerminal && (d.Payment is not NiceVcat vcat || (await vcat.TestAsync(ct)).Ok))
+                {
+                    methods.Add("card");
+                    if (regular && c.Card.IsNice && c.Card.LocalCard) methods.Add("local");
+                }
+                if (regular && c.Card.IsNice)
+                {
+                    var checks = VoucherTerminal.Providers.Where(id => c.Card.Provider(id).Enabled)
+                        .Select(async id => (id, ready: (await new VoucherTerminal(c, id).CheckAsync(ct)).Ok));
+                    foreach (var check in await Task.WhenAll(checks))
+                        if (check.ready) methods.Add(check.id);
+                }
+                quotes[0]!["paymentMethods"] = methods;
+                return quotes;
             }
             case "platform.retakePay":
             {
@@ -352,8 +371,10 @@ public sealed class KioskBridge(MainForm form, CoreWebView2 core, KioskSettings 
                 var inst = (int?)a["installment"] ?? 0;
                 var title = items.Count == 1 ? (string?)items[0]?["name"] ?? "수강료" : $"{(string?)items[0]?["name"]} 외 {items.Count - 1}건";
                 var d = devices();
-                if (d.Payment is OffPaymentTerminal) throw new KioskException("결제기 설정을 확인해 주세요.");
-                if (d.Payment is NiceVcat vcat && !(await vcat.TestAsync(ct)).Ok)
+                var route = PaymentRoute.Choose(c, (string?)a["paymentMethod"] ?? "", inst);
+                if (route.Voucher is { } voucher && !(await voucher.CheckAsync(ct)).Ok)
+                    throw new KioskException("모바일 상품권을 이용할 수 없어요. 다른 결제 방법을 선택해 주세요.");
+                if (route.Voucher == null && d.Payment is NiceVcat vcat && !(await vcat.TestAsync(ct)).Ok)
                     throw new KioskException("카드 단말기에 연결할 수 없어요. 안내데스크에서 신청해 주세요.");
                 var ids = new List<string>();
                 string registration = "";
@@ -383,21 +404,24 @@ public sealed class KioskBridge(MainForm form, CoreWebView2 core, KioskSettings 
                         try
                         {
                             if (sale != null) form.TopMost = false;
-                            PushEvent("payment.progress", new { current, count, amount, culture = sale?.Culture == true });
-                            r = await d.Payment.ApproveAsync(amount, title, ct, installment, sale);
+                            PushEvent("payment.progress", new { current, count, amount, method = route.Method, culture = sale?.Culture == true });
+                            r = route.Voucher != null ? await route.Voucher.ApproveAsync(registration, amount, sale!, ct)
+                                : await d.Payment.ApproveAsync(amount, title, ct, installment, sale);
                         }
                         finally { if (!form.IsDisposed && sale != null) form.TopMost = top; }
                         if (r.Approved)
                         {
                             var label = sale?.Culture == true ? "문화비" : count > 1 ? "일반" : "";
-                            var method = (string?)a["methodTitle"] ?? "카드";
+                            var method = route.Label;
                             var rec = payments.Add(r.ApprovalNo ?? "", amount, title, label == "" ? method : method + " · " + label,
                                 new JsonObject { ["id"] = (string?)member["id"], ["name"] = (string?)member["name"] },
                                 new JsonObject { ["name"] = title }, new JsonObject
                                 {
                                     ["receiptNo"] = registration, ["platformSaved"] = false, ["split"] = count > 1,
                                     ["installment"] = installment, ["platform"] = true, ["cardName"] = (string?)r.Detail?["cardName"] ?? "",
-                                    ["nice"] = sale == null ? null : new JsonObject
+                                    ["paymentMethod"] = route.Method,
+                                    ["voucher"] = route.Voucher?.Metadata(r, sale!),
+                                    ["nice"] = sale == null || route.Voucher != null ? null : new JsonObject
                                     {
                                         ["terminal"] = sale.Terminal, ["vat"] = sale.Vat, ["exempt"] = sale.Exempt,
                                         ["date"] = (string?)r.Detail?["approvalDate"], ["mode"] = c.Card.Mode, ["culture"] = sale.Culture
@@ -408,7 +432,7 @@ public sealed class KioskBridge(MainForm form, CoreWebView2 core, KioskSettings 
                         return r;
                     },
                     (receipt, business) => d.Printer.PrintAsync(receipt, business, CancellationToken.None), ct,
-                    a["paymentPlan"] as JsonObject, ReverseFirst, (number, index, length) => { registration = number; current = index; count = length; });
+                    a["paymentPlan"] as JsonObject, ReverseFirst, (number, index, length) => { registration = number; current = index; count = length; }, route);
                 foreach (var id in ids)
                 {
                     var fields = new JsonObject { ["platformSaved"] = (bool?)res["saved"] ?? false };

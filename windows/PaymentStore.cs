@@ -4,7 +4,7 @@ using System.Text.Json.Nodes;
 namespace MapoKiosk;
 
 /// <summary>
-/// 이 키오스크에서 승인된 카드 결제 기록 (payments.json) — 관리자 화면 '결제 내역'과 결제 취소에 씀.
+/// 이 키오스크에서 승인된 카드·상품권 결제 기록 (payments.json) — 관리자 화면 '결제 내역'과 결제 취소에 씀.
 /// 1년이 지난 기록은 지움.
 /// </summary>
 public sealed class PaymentStore
@@ -39,7 +39,7 @@ public sealed class PaymentStore
         lock (gate)
         {
             items.Insert(0, p);
-            if (!Save()) throw new KioskException("카드 내역을 저장하지 못했습니다. 직원 확인이 필요합니다.");
+            if (!Save()) throw new KioskException("결제 내역을 저장하지 못했습니다. 직원 확인이 필요합니다.");
         }
         return p;
     }
@@ -52,7 +52,7 @@ public sealed class PaymentStore
         lock (gate) return new JsonArray(items.Where(Live).Take(100).Select(i =>
         {
             var copy = i.DeepClone().AsObject();
-            copy.Remove("nice");
+            copy.Remove("nice"); copy.Remove("voucher");
             if (copy["receipt"]?["card"] is JsonObject card) card.Remove("terminalId");
             if (copy["receipt"]?["cards"] is JsonArray cards)
                 foreach (var slip in cards.OfType<JsonObject>()) slip.Remove("terminalId");
@@ -62,17 +62,6 @@ public sealed class PaymentStore
 
     public JsonObject? Get(string id) { lock (gate) return (JsonObject?)items.FirstOrDefault(i => Live(i) && (string?)i["id"] == id)?.DeepClone(); }
 
-    /// <summary>재수강 접수번호(통합플랫폼은 거래번호)와 영수증 내용을 결제 기록에 붙임</summary>
-    public void Attach(string approvalNo, string? receiptNo, JsonObject? receipt = null)
-    {
-        lock (gate)
-        {
-            var it = items.FirstOrDefault(i => (string?)i["approvalNo"] == approvalNo); if (it == null) return;
-            it["receiptNo"] = receiptNo;
-            if (receipt != null) it["receipt"] = receipt.DeepClone();
-            it["synced"] = false; Save();
-        }
-    }
     /// <summary>필드 더하기 (할부·카드사·통합플랫폼 여부 등)</summary>
     public void Set(string id, JsonObject fields)
     {
@@ -92,7 +81,7 @@ public sealed class PaymentStore
         foreach (var r in pending)
         {
             var body = (JsonObject)r.DeepClone();
-            body.Remove("synced"); body.Remove("receipt"); body.Remove("nice");
+            body.Remove("synced"); body.Remove("receipt"); body.Remove("nice"); body.Remove("voucher");
             body["kioskId"] = kioskId; body["localId"] = (string?)r["id"];
             using var res = await send(HttpMethod.Post, "/api/kiosk/payments", body);
             if (!res.IsSuccessStatusCode) { Log.Warn($"결제 기록 전송 실패 HTTP {(int)res.StatusCode}"); break; }

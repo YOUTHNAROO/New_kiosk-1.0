@@ -817,7 +817,14 @@ const DEFAULT_SETTINGS = {
   staffQr: { codes: [] },
   access: { reasons: ['교실 공사중', '대관중', '사용중지', '시설 점검', '행사 준비'], blocks: [] },
   memberCard: { mode: 'off', input: 'keyboard', port: 'COM2', baud: 9600 },
-  card: { mode: 'off', agentUrl: 'http://127.0.0.1:8090', van: 'KICC', vanOther: '', terminalId: '', readerPort: 'COM5', readerBaud: 9600, vatPolicy: 'server', cultureSplit: false },
+  card: {
+    mode: 'off', agentUrl: 'http://127.0.0.1:8090', van: 'KICC', vanOther: '', terminalId: '',
+    readerPort: 'COM5', readerBaud: 9600, vatPolicy: 'server',
+    cultureSplit: false, cultureTerminalId: '', clearCultureTerminalId: false, cultureTerminalRegistered: false,
+    localCard: false, localTerminalId: '', clearLocalTerminalId: false, localTerminalRegistered: false,
+    seoulPay: {enabled:false, merchant:'', port:8091, paired:false},
+    zeroPay: {enabled:false, merchant:'', port:8092, paired:false}
+  },
   // 예전 목적별 freeMinutes는 기본값에 넣지 않음 (있으면 그대로 두고 화면에만 안 보임)
   parking: { mode: 'off', apiUrl: '', apiKey: '', memberMinutes: 120, showImage: true, feeText: '무료 시간이 지나면 10분마다 500원이 붙어요.' },
   staffCall: { enabled: true, url: '', message: '키오스크에서 직원을 호출했어요' },
@@ -1500,12 +1507,36 @@ function editKioskSettings(id) {
   const cardMode = sel('card.mode', [['niceDll', 'NICE 원본 DLL (32비트)'], ['niceVcat', 'NICE VCAT (HTTP)'], ['agent', '결제 에이전트'], ['off', '사용 안 함']]);
   const niceHint = h('p', { class:'hint' });
   const split = switchBox('문화비 전용 승인 · 분리 결제', base.card.cultureSplit === true, { name:'card.cultureSplit' });
+  const cultureId = secret('card.cultureTerminalId', { maxlength:10, pattern:'[A-Za-z0-9]{10}', placeholder:'영문·숫자 10자리' });
+  const clearId = switchBox('기기 등록 번호 삭제', base.card.clearCultureTerminalId === true, {name:'card.clearCultureTerminalId'});
   const niceFields = h('div', { class: 'grid2', style: 'grid-column: 1 / -1' },
     field('NICE 부가세', sel('card.vatPolicy', [['server', '플랫폼 금액만 사용'], ['item', '누락 시 강좌별 내세 계산']]), { hint: '기관과 VAN사가 확인한 방식만 선택하세요.' }),
     niceHint,
+    field('문화비 전용 단말기 번호', cultureId, {hint:(base.card.cultureTerminalRegistered ? '기기에 등록됨. ' : '') + '통합플랫폼 번호가 비어 있을 때 사용합니다. 비워 두면 기존 번호를 유지합니다.'}),
+    clearId.el,
     split.el, h('p', { class: 'hint' }, '전용 단말기와 플랫폼의 복수 승인 저장을 확인한 뒤 켜세요. 분리 결제는 일시불로 진행합니다.'),
     field('VCAT 담당 포트', txt('card.readerPort', { pattern:'COM[1-9][0-9]{0,2}' }), { hint:'VCAT에 설정된 실제 포트를 기록합니다.' }),
     field('VCAT 통신 속도', sel('card.readerBaud', [9600,19200,38400,57600,115200].map(n=>[String(n),String(n)]), {'data-type':'num'})));
+  const localCard = switchBox('지역화폐 카드', base.card.localCard, { name:'card.localCard' });
+  const localId = secret('card.localTerminalId', {maxlength:10, pattern:'[A-Za-z0-9]{10}', placeholder:'전용 번호가 있으면 입력'});
+  const clearLocal = switchBox('지역화폐 전용 번호 삭제', base.card.clearLocalTerminalId === true, {name:'card.clearLocalTerminalId'});
+  const localFields = h('div', {class:'grid2', style:'margin-top:14px'},
+    field('지역화폐 카드 단말기 번호', localId, {hint:base.card.localTerminalRegistered ? '등록됨. 비워 두면 유지합니다.' : '전용 번호가 없으면 일반 단말기를 사용합니다.'}),
+    clearLocal.el);
+  const providers = [['seoulPay','서울Pay+'], ['zeroPay','제로페이']].map(([id,label]) => {
+    const prefix = 'card.' + id + '.';
+    const toggle = switchBox(label + ' 모바일 상품권', base.card[id].enabled, {name:prefix+'enabled'});
+    const merchant = txt(prefix+'merchant', {maxlength:40, pattern:'[A-Za-z0-9_\\-]{1,40}', placeholder:'계약한 가맹점 ID'});
+    const port = num(prefix+'port', {min:1024, max:65535});
+    const fields = h('div', {class:'grid2', style:'margin-top:12px'},
+      field(label+' 가맹점 ID', merchant), field('로컬 에이전트 포트', port, {hint:'키오스크 PC의 127.0.0.1로만 연결합니다.'}));
+    const row = h('div', {style:'margin-top:16px'}, toggle.el,
+      h('p', {class:'hint'}, base.card[id].paired ? '기기 연결 키 등록됨. 결제 전에 스캐너와 수납 연결을 확인합니다.' : '키오스크 관리자에서 이 서비스의 연결 키를 등록하고 연결을 확인하세요.'), fields);
+    return {id, toggle, merchant, port, fields, row};
+  });
+  const regional = fieldset('지역화폐', localCard.el,
+    h('p', {class:'hint'}, 'NICE로 수납 가능한 가맹점만 켜세요. 카드 종류는 자동 판별하지 않습니다.'), localFields,
+    ...providers.map(p=>p.row), h('p', {class:'hint'}, '지역화폐는 일시불로 결제합니다. 문화비가 포함된 강좌에는 표시하지 않습니다.'));
   const vanSel = sel('card.van', VANS);
   const vanOther = txt('card.vanOther', { maxlength: 50, placeholder: 'VAN사 이름' });
   const vanOtherField = field('기타 VAN사 이름', vanOther);
@@ -1581,6 +1612,15 @@ function editKioskSettings(id) {
     agentFields.hidden = cardMode.value !== 'agent';
     if (!niceFields.hidden) vanSel.value = 'NICE';
     niceFields.querySelectorAll('select,input').forEach(el => { el.disabled = niceFields.hidden; });
+    regional.hidden = niceFields.hidden;
+    localFields.hidden = !localCard.input.checked;
+    localId.disabled = niceFields.hidden || localFields.hidden || clearLocal.input.checked;
+    for (const p of providers) {
+      p.fields.hidden = !p.toggle.input.checked;
+      p.merchant.disabled = p.port.disabled = niceFields.hidden || p.fields.hidden;
+      p.merchant.required = !p.merchant.disabled;
+    }
+    cultureId.disabled = niceFields.hidden || clearId.input.checked;
     cardFields.forEach((el) => { el.disabled = cardMode.value !== 'agent'; });
     vanOtherField.hidden = vanSel.value !== 'ETC';
     vanOther.required = vanSel.value === 'ETC' && cardMode.value === 'agent';
@@ -1596,7 +1636,7 @@ function editKioskSettings(id) {
     cardReaderSerial.forEach((el) => { el.disabled = cardReaderMode.value !== 'reader' || cardReaderInput.value !== 'serial'; });
     staffFields.forEach((el) => { el.disabled = !staffOn.input.checked; });
   };
-  [printerOn.input, printerConn, cardMode, vanSel, parkMode, memberMode, groupMode, guardOn.input, cardReaderMode, cardReaderInput, staffOn.input].forEach((el) => el.addEventListener('change', sync));
+  [printerOn.input, printerConn, cardMode, clearId.input, clearLocal.input, localCard.input, ...providers.map(p=>p.toggle.input), vanSel, parkMode, memberMode, groupMode, guardOn.input, cardReaderMode, cardReaderInput, staffOn.input].forEach((el) => el.addEventListener('change', sync));
   guardAge.addEventListener('input', sync);
   maxAge.addEventListener('input', sync);
   sync();
@@ -1704,6 +1744,7 @@ function editKioskSettings(id) {
       cardReaderInputField, ...cardReaderSerialFields)),
     fieldset('카드 결제기', h('div', { class: 'grid2' },
       field('연결 방식', cardMode), niceFields, agentFields)),
+    regional,
     fieldset('주차 연동', h('div', { class: 'grid2' },
       field('연동 방식', parkMode),
       field('API 주소', parkFields[0], { hint: '주차관제 API일 때만 써요.' }),
@@ -1732,6 +1773,13 @@ function editKioskSettings(id) {
         else if (el.dataset.type === 'num') v = Number(el.value);
         else v = el.value.trim();
         setPath(out, el.name, v);
+      }
+      if (localId.disabled) out.card.localTerminalId = '';
+      if (out.card.clearCultureTerminalId || niceFields.hidden) out.card.cultureTerminalId = '';
+      if (niceFields.hidden) out.card.localCard = false;
+      for (const p of providers) {
+        if (p.merchant.disabled) out.card[p.id] = {...base.card[p.id], enabled:false};
+        delete out.card[p.id].key;
       }
       delete out.wayfinding;
       out.kiosk.id = k.kioskId;
@@ -2773,7 +2821,7 @@ async function pagePayments(main, ctx) {
   const box = h('div', { style: 'margin-top:16px' });
   const reload = btn('조회', { size: 'sm', icon: 'check', onClick: () => load() });
   const view = h('div', { class: 'page' },
-    pageHead('결제 현황', '키오스크에서 승인·취소된 카드 결제예요. 카드 결제 취소는 그 키오스크의 관리자 화면 > 결제 내역에서 해요(결제기가 키오스크에 있어요).'),
+    pageHead('결제 현황', '카드와 모바일 상품권의 승인·취소 내역입니다. 결제 취소는 해당 키오스크의 관리자 화면에서 진행하세요.'),
     h('div', { style: 'display:flex;gap:8px;align-items:center;flex-wrap:wrap' }, fromEl, h('span', null, '~'), toEl, reload),
     sum, seg, box);
 

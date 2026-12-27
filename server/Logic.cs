@@ -11,7 +11,13 @@ public static partial class KioskLogic
     public static readonly TimeSpan OnlineWindow = TimeSpan.FromSeconds(90);
     /// <summary>관리 웹에 보여 주지 않는 비밀값 경로</summary>
     public static readonly string[][] SecretPaths =
-        [["server", "deviceKey"], ["screen", "adminPin"], ["parking", "apiKey"], ["member", "apiKey"], ["groupDb", "apiKey"], ["member", "platform", "apiKey"]];
+        [["server", "deviceKey"], ["screen", "adminPin"], ["parking", "apiKey"], ["member", "apiKey"], ["groupDb", "apiKey"], ["member", "platform", "apiKey"], ["card", "cultureTerminalId"], ["card", "localTerminalId"]];
+    static readonly string[] VoucherProviders = ["seoulPay", "zeroPay"];
+    static void StripLocalKeys(JsonObject settings)
+    {
+        foreach (var provider in VoucherProviders)
+            if (J.At(settings, "card", provider) is JsonObject part) part.Remove("key");
+    }
     public static readonly string[] VanCodes = ["KICC", "NICE", "KIS", "KSNET", "SMARTRO", "KOCES", "JTNET", "DAOU", "ETC"];
     public static readonly string[] CommandTypes = ["reload", "restart", "syncAds"];
 
@@ -49,12 +55,13 @@ public static partial class KioskLogic
     {
         if (s is null) return null;
         var c = (JsonObject)s.DeepClone();
-        foreach (var p in SecretPaths) SetString(c, p, "");
+        MaskInPlace(c);
         return c;
     }
 
     public static void MaskInPlace(JsonObject s)
     {
+        StripLocalKeys(s);
         foreach (var p in SecretPaths) SetString(s, p, "");
     }
 
@@ -62,6 +69,7 @@ public static partial class KioskLogic
     public static JsonObject ForKiosk(KioskRecord k)
     {
         var c = (JsonObject)k.Settings!.DeepClone();
+        StripLocalKeys(c);
         foreach (var p in SecretPaths)
             SetString(c, p, k.PendingSecrets.TryGetValue(Key(p), out var v) ? v : "");
         return c;
@@ -114,6 +122,35 @@ public static partial class KioskLogic
             return "VCAT 통신 속도를 확인해 주세요.";
         bool nice = J.Str(J.At(b, "card", "mode")) is "niceDll" or "niceVcat";
         if (J.At(b, "card", "cultureSplit") is { } use && !IsBool(use)) return "문화비 결제 사용 여부를 확인해 주세요.";
+        if (J.At(b, "card", "localCard") is { } local && !IsBool(local)) return "지역화폐 카드 설정을 확인해 주세요.";
+        foreach (var provider in VoucherProviders)
+        {
+            var item = J.At(b, "card", provider);
+            if (item == null) continue;
+            if (item is not JsonObject part || part["enabled"] is { } active && !IsBool(active))
+                return "모바일 상품권 사용 여부를 확인해 주세요.";
+            if (part["key"] is { } key && (key.GetValueKind() != JsonValueKind.String || !string.IsNullOrEmpty(J.Str(key))))
+                return "상품권 연결 키는 키오스크에서만 등록할 수 있어요.";
+            if (part["port"] is { } port && (port is not JsonValue pv || !pv.TryGetValue<int>(out var pn) || pn is < 1024 or > 65535))
+                return "상품권 포트는 1024부터 65535까지의 정수입니다.";
+            var merchant = part["merchant"];
+            if (merchant != null && (merchant.GetValueKind() != JsonValueKind.String ||
+                !System.Text.RegularExpressions.Regex.IsMatch(J.Str(merchant) ?? "", @"\A[A-Za-z0-9_-]{0,40}\z")) ||
+                part["enabled"]?.GetValueKind() == JsonValueKind.True && string.IsNullOrEmpty(J.Str(merchant)))
+                return "상품권 가맹점 ID를 확인해 주세요.";
+        }
+        foreach (var (field, erase) in new[] { ("cultureTerminalId", "clearCultureTerminalId"), ("localTerminalId", "clearLocalTerminalId") })
+        {
+            var tid = J.At(b, "card", field);
+            var clear = J.At(b, "card", erase);
+            if ((clear != null && !IsBool(clear)) || (tid != null && (tid.GetValueKind() != JsonValueKind.String ||
+                J.Str(tid) is { Length: > 0 } value && (value == "0000000000" || (bool?)clear == true ||
+                !System.Text.RegularExpressions.Regex.IsMatch(value, @"\A[A-Za-z0-9]{10}\z")))))
+                return "단말기 번호는 영문·숫자 10자리예요. 등록과 삭제는 따로 해 주세요.";
+        }
+        if (J.Str(J.At(b, "card", "localTerminalId")) is { Length: > 0 } regional &&
+            regional.Equals(J.Str(J.At(b, "card", "cultureTerminalId")), StringComparison.OrdinalIgnoreCase))
+            return "지역화폐와 문화비 단말기 번호를 다르게 설정해 주세요.";
         if (nice && J.Str(J.At(b, "card", "van")) != "NICE")
             return "NICE VCAT의 VAN사는 NICE여야 해요.";
         var ports = new List<string?>();
@@ -345,11 +382,23 @@ public static partial class KioskLogic
     {
         var merged = k.Settings is null ? new JsonObject() : (JsonObject)k.Settings.DeepClone();
         DeepMerge(merged, body);
+        StripLocalKeys(merged);
         foreach (var p in SecretPaths)
         {
             var v = J.Str(J.At(body, p));
             if (!string.IsNullOrEmpty(v)) k.PendingSecrets[Key(p)] = v;
             SetString(merged, p, "");
+        }
+        var card = merged["card"]!.AsObject();
+        foreach (var (field, erase, flag) in new[] { ("cultureTerminalId", "clearCultureTerminalId", "cultureTerminalRegistered"),
+            ("localTerminalId", "clearLocalTerminalId", "localTerminalRegistered") })
+        {
+            if (!string.IsNullOrEmpty(J.Str(J.At(body, "card", field)))) card[erase] = false;
+            if (card[erase]?.GetValueKind() == JsonValueKind.True)
+            {
+                k.PendingSecrets.Remove("card." + field);
+                card[flag] = false;
+            }
         }
         SetString(merged, ["kiosk", "id"], k.KioskId);
         SanitizeStaffCodes(merged);

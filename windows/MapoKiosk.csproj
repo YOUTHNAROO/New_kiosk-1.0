@@ -9,7 +9,7 @@
     <ImplicitUsings>enable</ImplicitUsings>
     <AssemblyName>MapoKiosk</AssemblyName>
     <RootNamespace>MapoKiosk</RootNamespace>
-    <Version>1.5.3</Version>
+    <Version>1.5.4</Version>
     <Product>시립마포청소년센터 키오스크</Product>
     <ApplicationHighDpiMode>PerMonitorV2</ApplicationHighDpiMode>
     <RuntimeIdentifier>win-x64</RuntimeIdentifier>

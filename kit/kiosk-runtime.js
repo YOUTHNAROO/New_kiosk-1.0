@@ -42,12 +42,19 @@
       // 콤마·활동실 이용 제한: 사유 목록 + 막아 둔 시간 { id, target: 'comma'|'room', roomId, roomName, from, to('' = 다시 풀 때까지), reason, by, createdAt }
       access: { reasons: ['교실 공사중', '대관중', '사용중지', '시설 점검', '행사 준비'], blocks: [] },
       comma: { survey: defaultSurvey(), maxAge: 24 }, // maxAge: 콤마 회원가입 나이 상한 (만 나이)
-      card: { mode: 'off', agentUrl: 'http://127.0.0.1:8090', van: 'KICC', vanOther: '', terminalId: '', readerPort: 'COM5', readerBaud: 9600, vatPolicy: 'server', cultureSplit: false },
+      card: {
+        mode: 'off', agentUrl: 'http://127.0.0.1:8090', van: 'KICC', vanOther: '', terminalId: '',
+        readerPort: 'COM5', readerBaud: 9600, vatPolicy: 'server',
+        cultureSplit: false, cultureTerminalId: '', clearCultureTerminalId: false, cultureTerminalRegistered: false,
+        localCard: false, localTerminalId: '', clearLocalTerminalId: false, localTerminalRegistered: false,
+        seoulPay: {enabled:false, merchant:'', port:8091, paired:false},
+        zeroPay: {enabled:false, merchant:'', port:8092, paired:false}
+      },
       parking: { mode: 'off', apiUrl: '', apiKey: '', memberMinutes: 120, showImage: true, feeText: '무료 시간이 지나면 10분마다 500원이 붙어요.' },
       staffCall: { enabled: true, url: '', message: '키오스크에서 직원을 호출했어요' },
     };
   }
-  const SECRETS = ['server.deviceKey', 'screen.adminPin', 'parking.apiKey', 'member.apiKey', 'groupDb.apiKey', 'member.platform.apiKey'];
+  const SECRETS = ['card.localTerminalId', 'card.cultureTerminalId', 'card.seoulPay.key', 'card.zeroPay.key', 'server.deviceKey', 'screen.adminPin', 'parking.apiKey', 'member.apiKey', 'groupDb.apiKey', 'member.platform.apiKey'];
   const isObj = (x) => x && typeof x === 'object' && !Array.isArray(x);
   function merge(base, over) {
     const out = Array.isArray(base) ? base.slice() : Object.assign({}, base);
@@ -277,7 +284,7 @@
       if (!platformOn()) return unavailable();
       const items = await viaApp('platform.retakeQuote', { memberCode: x.member.id, items: x.programs.map((p) => ({ id: p.id, raw: p.raw, months: x.months })) });
       const named = items.map((q) => Object.assign({ name: (x.programs.find((p) => p.id === q.id) || {}).name || '' }, q));
-      return { items: named, paymentPlan: named[0]?.paymentPlan, total: named.reduce((s, q) => s + (q.amount || 0), 0) };
+      return { items: named, paymentMethods: named[0]?.paymentMethods || [], paymentPlan: named[0]?.paymentPlan, total: named.reduce((s, q) => s + (q.amount || 0), 0) };
     };
     a.listEnrollments = (memberId) => (platformOn() ? viaApp('platform.enrollments', { memberCode: memberId }) : unavailable());
     a.refundCodes = () => (platformOn() ? viaApp('platform.refundCodes', {}) : unavailable());
@@ -340,10 +347,10 @@
     };
     a.reEnroll = async (x) => {
       if (!platformOn() || !platformWrite() || !isPlatformMember(x.member)) return unavailable();
-      if (x.quote.total > 0 && (!x.payment || !['agent', 'niceVcat', 'niceDll'].includes(modeOf('card')))) return unavailable();
+      if (x.quote.total > 0 && (!x.payment || !x.quote.paymentMethods?.includes(x.payment.id) || !['agent', 'niceVcat', 'niceDll'].includes(modeOf('card')))) return unavailable();
       return viaApp('platform.retakePay', { member: { id: x.member.id, name: x.member.name }, expectedTotal: x.quote.total,
         items: x.programs.map((p) => ({ id: p.id, name: p.name, raw: p.raw, months: x.months })),
-        paymentPlan: x.quote.paymentPlan, installment: x.installment || 0, methodTitle: x.payment?.title }, 495000);
+        paymentPlan: x.quote.paymentPlan, installment: x.payment?.id === 'card' ? x.installment || 0 : 0, paymentMethod: x.payment?.id }, 495000);
     };
     if (native.available) {
       a.findVehicles = (last4) => native.call('parking.findVehicles', { last4 });
@@ -451,7 +458,11 @@
         if (event === 'payment.progress' && data) {
           const panel = kiosk.layer.querySelector('.kk-loading');
           if (panel?.lastChild?.nodeType === 3) {
-            const stage = data.count > 1 ? data.current + ' / ' + data.count + '  ' + (data.culture ? '문화비' : '일반') : data.culture ? '문화비' : '카드';
+            if (['seoulPay','zeroPay'].includes(data.method)) {
+              panel.lastChild.textContent = (data.method === 'seoulPay' ? '서울Pay+ ' : '제로페이 ') + Number(data.amount).toLocaleString('ko-KR') + '원 · 결제용 QR이나 바코드를 단말기 스캐너에 보여 주세요.';
+              return;
+            }
+            const stage = data.method === 'local' ? '지역화폐 카드' : data.count > 1 ? data.current + ' / ' + data.count + '  ' + (data.culture ? '문화비' : '일반') : data.culture ? '문화비' : '카드';
             panel.lastChild.textContent = data.reversing ? '첫 번째 승인을 취소하는 중입니다. 단말기 안내를 따라 주세요.' :
               stage + ' ' + Number(data.amount).toLocaleString('ko-KR') + '원 · 단말기 안내에 따라 카드를 넣어 주세요.';
           }

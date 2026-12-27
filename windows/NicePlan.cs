@@ -17,7 +17,13 @@ public sealed record NicePlan(CardCharge[] Charges)
         ["cultureExempt"] = Charges.Where(c => c.Sale?.Culture == true).Sum(c => c.Sale!.Exempt)
     };
 
-    public static NicePlan Prepare(JsonObject? settings, JsonArray items, JsonArray quotes, int amount, string? taxMode, bool allowCulture)
+    public static string CultureTerminal(string platform, string registered)
+    {
+        if (platform == "") return registered;
+        return registered == "" || platform.Equals(registered, StringComparison.OrdinalIgnoreCase) ? platform : "";
+    }
+
+    public static NicePlan Prepare(JsonObject? settings, JsonArray items, JsonArray quotes, int amount, string? taxMode, bool allowCulture, string registered = "")
     {
         static string Value(JsonNode? v) => v is JsonValue ? v.ToString().Trim() : "";
         static int Money(JsonNode? v, int maximum)
@@ -57,10 +63,10 @@ public sealed record NicePlan(CardCharge[] Charges)
         if (culture > 0 && (!allowCulture || taxMode == null || Value(settings?["Deduct_Use_Yn"]) != "Y"))
             throw new KioskException("문화비 결제 설정을 확인해 주세요. 안내데스크에서 신청해 주세요.");
         if (taxMode == null) return new([new(amount, null)]);
-        string normal = Value(settings?["Terminal_ID1"]), special = Value(settings?["Terminal_Culture"]);
+        string normal = Value(settings?["Terminal_ID1"]), special = CultureTerminal(Value(settings?["Terminal_Culture"]), registered);
         if (Value(settings?["Van_Gubun"]) != "04" || (amount > culture && !NiceSale.ValidTerminal(normal)))
             throw new KioskException("통합플랫폼의 NICE VAN과 일반 단말기 번호를 확인해 주세요.");
-        if (culture > 0 && (!NiceSale.ValidTerminal(special) || special == normal || special.All(c => c == '0')))
+        if (culture > 0 && (!NiceSale.ValidTerminal(special) || special.Equals(normal, StringComparison.OrdinalIgnoreCase)))
             throw new KioskException("문화비 전용 단말기 등록을 확인해 주세요. 안내데스크에서 신청해 주세요.");
         List<CardCharge> charges = [];
         if (amount > culture) charges.Add(new(amount - culture, new(normal, vat - cultureVat, exempt - cultureExempt)));

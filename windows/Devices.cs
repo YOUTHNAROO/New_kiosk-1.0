@@ -49,7 +49,7 @@ public sealed class Devices
         Staff = new StaffCaller(c),
         Member = MemberApi.For(c.Member),
         Group = MemberApi.For(c.GroupDb),
-        Platform = new YouthPlatform(c.Member.Platform ?? new(), c.Card.IsNice ? c.Card.VatPolicy : null, c.Card.IsNice && c.Card.CultureSplit),
+        Platform = new YouthPlatform(c.Member.Platform ?? new(), c.Card.IsNice ? c.Card.VatPolicy : null, c.Card.IsNice && c.Card.CultureSplit, c.Card.CultureTerminalId),
     };
 
     /// <summary>관리 서버에 보고할 상태: ok · off · error</summary>

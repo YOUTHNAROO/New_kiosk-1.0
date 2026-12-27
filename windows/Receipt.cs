@@ -152,7 +152,8 @@ public static class Receipt
         foreach (var card in slips)
         {
             Line(Sep('=', cols));
-            Line(cancel ? "[신용카드 취소전표]" : "[신용카드 매출전표]", 'C', bold: true);
+            string method = S(r["paymentMethod"]) switch { "seoulPay" => "서울Pay+", "zeroPay" => "제로페이", "local" => "지역화폐 카드", _ => "신용카드" };
+            Line(cancel ? $"[{method} 취소전표]" : $"[{method} 매출전표]", 'C', bold: true);
             if (slips.Count > 1 || (bool?)card["culture"] == true)
                 Add(Row("결제 구분", (bool?)card["culture"] == true ? "문화비" : "일반", cols), bold: true);
             if (slips.Count > 1)
@@ -163,7 +164,7 @@ public static class Receipt
             if (S(card["name"]).Length > 0) Add(Row("카드종류", S(card["name"]), cols));
             if (MaskCard(S(card["no"])) is { Length: > 0 } no) Add(Row("카드번호", no, cols));
             var inst = (int)L(card["installment"]);
-            Add(Row("할부", inst > 1 ? $"{inst}개월" : "일시불", cols));
+            if (!VoucherTerminal.Providers.Contains(S(r["paymentMethod"]))) Add(Row("할부", inst > 1 ? $"{inst}개월" : "일시불", cols));
             if (S(card["approvalNo"]).Length > 0) Add(Row(cancel ? "원승인번호" : "승인번호", S(card["approvalNo"]), cols));
             if (S(card["approvedAt"]).Length > 0) Add(Row("승인일시", S(card["approvedAt"]), cols));
             if (cancel) Add(Row("취소일시", DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss"), cols));

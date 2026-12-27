@@ -152,6 +152,15 @@ public sealed class KioskConfig
         public string Address { get; set; } = "서울 마포구 월드컵로 212 (성산동 370)";
         public string Tel { get; set; } = "02-3153-5900";
     }
+    public sealed class VoucherPart
+    {
+        public bool Enabled { get; set; }
+        public string Merchant { get; set; } = "";
+        public int Port { get; set; } = 8091;
+        public string Key { get; set; } = "";
+        public bool Paired { get; set; }
+    }
+
     public sealed class CardPart
     {
         public string Mode { get; set; } = "off";
@@ -165,6 +174,21 @@ public sealed class KioskConfig
         public int ReaderBaud { get; set; } = 9600;
         public string VatPolicy { get; set; } = "server";
         public bool CultureSplit { get; set; }
+        public string CultureTerminalId { get; set; } = "";
+        public bool CultureTerminalRegistered { get; set; }
+        public bool ClearCultureTerminalId { get; set; }
+        public bool LocalCard { get; set; }
+        public string LocalTerminalId { get; set; } = "";
+        public bool LocalTerminalRegistered { get; set; }
+        public bool ClearLocalTerminalId { get; set; }
+        public VoucherPart SeoulPay { get; set; } = new();
+        public VoucherPart ZeroPay { get; set; } = new() { Port = 8092 };
+        public VoucherPart Provider(string id) => id switch
+        {
+            "seoulPay" => SeoulPay,
+            "zeroPay" => ZeroPay,
+            _ => throw new KioskException("상품권 결제사를 확인해 주세요.")
+        };
         [JsonIgnore] public string LocalDll { get; set; } = "";
         [JsonIgnore] public bool IsNice => Mode is "niceVcat" or "niceDll";
     }
@@ -203,6 +227,16 @@ public sealed class KioskConfig
     public KioskConfig Masked()
     {
         var c = Clone();
+        foreach (string id in VoucherTerminal.Providers)
+        {
+            var part = c.Card.Provider(id);
+            part.Paired = VoucherTerminal.ValidKey(part.Key);
+            part.Key = "";
+        }
+        c.Card.LocalTerminalRegistered = NiceSale.ValidTerminal(Card.LocalTerminalId ?? "");
+        c.Card.LocalTerminalId = "";
+        c.Card.CultureTerminalRegistered = NiceSale.ValidTerminal(Card.CultureTerminalId ?? "");
+        c.Card.CultureTerminalId = "";
         c.ServerConfigured = ServerClient.Trusted(Server.Url) && Server.DeviceKey?.Trim().Length >= 24;
         c.PlatformConfigured = !string.IsNullOrWhiteSpace(Member.Platform?.ApiKey);
         c.Server.DeviceKey = ""; c.Screen.AdminPin = ""; c.Parking.ApiKey = ""; c.Member.ApiKey = ""; c.GroupDb.ApiKey = ""; if (c.Member.Platform != null) c.Member.Platform.ApiKey = "";
@@ -212,6 +246,28 @@ public sealed class KioskConfig
     /// <summary>들어온 값의 비밀값이 비어 있으면 지금 값을 그대로 둠</summary>
     public void KeepSecretsFrom(KioskConfig current)
     {
+        var pf = Member.Platform;
+        bool sameCenter = pf != null && current.Member.Platform is { } old && pf.Url == old.Url && pf.BasePath == old.BasePath && pf.CenterId == old.CenterId;
+        if (string.IsNullOrEmpty(Card.CultureTerminalId))
+        {
+            Card.CultureTerminalId = sameCenter && !Card.ClearCultureTerminalId ? current.Card.CultureTerminalId : "";
+            Card.ClearCultureTerminalId = false;
+        }
+        if (string.IsNullOrEmpty(Card.LocalTerminalId))
+        {
+            Card.LocalTerminalId = sameCenter && !Card.ClearLocalTerminalId ? current.Card.LocalTerminalId : "";
+            Card.ClearLocalTerminalId = false;
+        }
+        Card.LocalTerminalRegistered = false;
+        Card.CultureTerminalRegistered = false;
+        foreach (string id in VoucherTerminal.Providers)
+        {
+            var part = Card.Provider(id);
+            var previousPart = current.Card.Provider(id);
+            part.Paired = false;
+            if (string.IsNullOrEmpty(part.Key))
+                part.Key = sameCenter && part.Merchant == previousPart.Merchant && part.Port == previousPart.Port ? previousPart.Key : "";
+        }
         if (string.IsNullOrEmpty(Card.LocalDll)) Card.LocalDll = current.Card.LocalDll;
         if (string.IsNullOrEmpty(Server.DeviceKey)) Server.DeviceKey = current.Server.DeviceKey;
         if (string.IsNullOrEmpty(Screen.AdminPin)) Screen.AdminPin = current.Screen.AdminPin;
@@ -247,6 +303,20 @@ public sealed class KioskConfig
         if (!string.IsNullOrWhiteSpace(Server.Url) && !ServerClient.Trusted(Server.Url))
             return "관리 서버는 HTTPS 주소를 사용해 주세요. 같은 PC에서만 HTTP를 쓸 수 있어요.";
         if (!Url(Server.Url) || !Url(StaffCall.Url)) return "주소는 http:// 로 시작해야 해요.";
+        foreach (string id in VoucherTerminal.Providers)
+        {
+            var part = Card.Provider(id);
+            if (part.Port is < 1024 or > 65535 || !Regex.IsMatch(part.Merchant ?? "", @"\A[A-Za-z0-9_-]{0,40}\z") ||
+                (part.Enabled && string.IsNullOrEmpty(part.Merchant)))
+                return "모바일 상품권 가맹점 ID와 연결 포트를 확인해 주세요.";
+            if (!string.IsNullOrEmpty(part.Key) && !VoucherTerminal.ValidKey(part.Key))
+                return "상품권 연결 키는 64자리 16진수입니다.";
+        }
+        if (Card.ClearLocalTerminalId || !string.IsNullOrEmpty(Card.LocalTerminalId) &&
+            (!NiceSale.ValidTerminal(Card.LocalTerminalId) || Card.LocalTerminalId.Equals(Card.CultureTerminalId, StringComparison.OrdinalIgnoreCase)))
+            return "지역화폐 카드 번호는 문화비와 다른 단말기 번호로 등록해 주세요. 영문·숫자 10자리입니다.";
+        if (Card.ClearCultureTerminalId || (!string.IsNullOrEmpty(Card.CultureTerminalId) && !NiceSale.ValidTerminal(Card.CultureTerminalId)))
+            return "문화비 번호는 영문·숫자 10자리예요. 삭제와 등록은 따로 해 주세요.";
         if (Card.IsNice && (Card.VatPolicy is not ("server" or "item") || Card.Van != "NICE" || !Regex.IsMatch(Card.ReaderPort ?? "", @"^COM[1-9][0-9]{0,2}$") || !Bauds.Contains(Card.ReaderBaud)))
             return "NICE VCAT와 연결할 카드 리더 설정을 확인해 주세요.";
         var ports = new List<string>();
@@ -336,7 +406,16 @@ public sealed class ConfigStore
                 var disk = JsonNode.Parse(File.ReadAllText(FilePath));
                 loaded = disk?.Deserialize<KioskConfig>(KioskConfig.Json);
                 protectedKey = (string?)disk?["localPlatformKey"];
-                if (loaded != null) loaded.Card.LocalDll = (string?)disk?["localNiceDll"] ?? "";
+                if (loaded != null)
+                {
+                    string stored = (string?)disk?["localRegionalTerminal"] ?? "";
+                    loaded.Card.LocalTerminalId = LocalPlatformKey.Restore(stored);
+                    if (stored.Length > 0 && loaded.Card.LocalTerminalId.Length == 0) loaded.Card.LocalCard = false;
+                    foreach (string id in VoucherTerminal.Providers)
+                        loaded.Card.Provider(id).Key = LocalPlatformKey.Restore((string?)disk?["localKey_" + id] ?? "");
+                    loaded.Card.CultureTerminalId = LocalPlatformKey.Restore((string?)disk?["localCultureTerminal"] ?? "");
+                    loaded.Card.LocalDll = (string?)disk?["localNiceDll"] ?? "";
+                }
             }
         }
         catch (Exception ex) { Log.Error("kiosk-settings.json을 읽지 못해 기본값으로 시작합니다", ex); }
@@ -359,7 +438,7 @@ public sealed class ConfigStore
             loaded.Member.Platform.ApiKey = LocalPlatformKey.Restore(protectedKey);
             if (loaded.Member.Platform.ApiKey.Length == 0) loaded.Member.Platform.Write = false;
         }
-        if (loaded.Card.Mode is not ("agent" or "niceVcat")) loaded.Card.Mode = "off";
+        if (loaded.Card.Mode is not ("agent" or "niceVcat" or "niceDll")) loaded.Card.Mode = "off";
         if (loaded.Parking.Mode != "api") loaded.Parking.Mode = "off";
         if (loaded.Screen.AdminPin is "" or "1357" or "0000") loaded.Screen.AdminPin = app.AdminPin;
         if (ServerClient.Trusted(app.ServerUrl) && app.DeviceKey.Length >= 24)
@@ -394,6 +473,8 @@ public sealed class ConfigStore
         lock (gate)
         {
             if (incoming.Revision <= Current.Revision) return false;
+            // Agent pairing is local. Never accept these keys from the control server.
+            foreach (string id in VoucherTerminal.Providers) incoming.Card.Provider(id).Key = "";
             incoming.KeepSecretsFrom(Current);
             incoming.Kiosk.Id = Current.Kiosk.Id;          // ID와 서버 주소는 키오스크에서만 바꿈
             incoming.Server.Url = Current.Server.Url;
@@ -412,7 +493,14 @@ public sealed class ConfigStore
         var tmp = FilePath + ".tmp";
         var disk = c.Clone();
         disk.Member.Platform.ApiKey = "";
+        disk.Card.LocalTerminalId = "";
+        disk.Card.CultureTerminalId = "";
+        foreach (string id in VoucherTerminal.Providers) disk.Card.Provider(id).Key = "";
         var json = JsonSerializer.SerializeToNode(disk, KioskConfig.Json)!.AsObject();
+        json["localRegionalTerminal"] = LocalPlatformKey.Protect(c.Card.LocalTerminalId ?? "");
+        foreach (string id in VoucherTerminal.Providers)
+            json["localKey_" + id] = LocalPlatformKey.Protect(c.Card.Provider(id).Key ?? "");
+        json["localCultureTerminal"] = LocalPlatformKey.Protect(c.Card.CultureTerminalId ?? "");
         json["localNiceDll"] = c.Card.LocalDll;
         json["localPlatformKey"] = LocalPlatformKey.Protect(c.Member.Platform.ApiKey ?? "");
         File.WriteAllText(tmp, json.ToJsonString(KioskConfig.Json));

@@ -24,6 +24,7 @@ internal static class GymusImport
         c.Card.TerminalId = "";
         c.Member.Platform.Write = false;
         c.Card.CultureSplit = false;
+        c.Card.LocalCard = c.Card.SeoulPay.Enabled = c.Card.ZeroPay.Enabled = false;
         return store.SaveLocal(c);
     }
 
@@ -68,7 +69,7 @@ internal static class LocalPlatformKey
         try { return Encoding.UTF8.GetString(ProtectedData.Unprotect(Convert.FromBase64String(stored[Prefix.Length..]), null, DataProtectionScope.CurrentUser)); }
         catch (Exception e) when (e is FormatException or CryptographicException)
         {
-            Log.Warn("통합플랫폼 키를 열지 못했습니다. 설치 계정에서 다시 가져오세요.");
+            Log.Warn("보호된 설정을 열지 못했습니다. 설치 계정에서 연동 설정을 다시 확인하세요.");
             return "";
         }
     }

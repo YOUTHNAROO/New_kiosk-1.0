@@ -25,7 +25,7 @@ namespace MapoKiosk;
    기존 프로그램이 로그에 남기지 않은 부분(토큰을 보내는 헤더, 일부 POST 본문 형식)은 운영 전에
    업체(짐어스) 규격이나 시험 DB로 확인해야 합니다 — windows/README.md '통합플랫폼 연동' 참고.
    -------------------------------------------------------------------------- */
-public sealed class YouthPlatform(KioskConfig.PlatformPart p, string? niceTax = null, bool cultureSplit = false)
+public sealed class YouthPlatform(KioskConfig.PlatformPart p, string? niceTax = null, bool cultureSplit = false, string registeredCulture = "")
 {
     const string Trouble = "통합플랫폼에 연결하지 못했어요. 1층 안내데스크로 와 주세요.";
     public string? LastError { get; private set; }
@@ -335,10 +335,19 @@ public sealed class YouthPlatform(KioskConfig.PlatformPart p, string? niceTax = 
         return quotes;
     }
 
-    async Task<NicePlan> PrepareSaleAsync(JsonArray items, JsonArray quotes, int total, CancellationToken ct)
+    async Task<NicePlan> PrepareSaleAsync(JsonArray items, JsonArray quotes, int total, CancellationToken ct, PaymentRoute? route = null)
     {
         var sys = niceTax == null ? null : Rows(await Get("system_setting", new Dictionary<string, string?> { ["Center_ID"] = Center }, ct)).FirstOrDefault() as JsonObject;
-        return NicePlan.Prepare(sys, items, quotes, total, niceTax, cultureSplit);
+        var plan = NicePlan.Prepare(sys, items, quotes, total, niceTax, cultureSplit, registeredCulture);
+        if (route is { Method: "local", LocalTerminal.Length: > 0 } && plan.Charges is [{ Sale: { Culture: false } sale }])
+        {
+            string local = route.LocalTerminal;
+            if (!NiceSale.ValidTerminal(local) || local.Equals(S(sys?["Terminal_Culture"]).Trim(), StringComparison.OrdinalIgnoreCase) ||
+                local.Equals(registeredCulture, StringComparison.OrdinalIgnoreCase))
+                throw new KioskException("지역화폐 단말기 번호를 확인해 주세요.");
+            return new([new(total, sale with { Terminal = local })]);
+        }
+        return plan;
     }
 
     async Task<JsonArray> CalculateAsync(string memberCode, JsonArray items, CancellationToken ct)
@@ -394,15 +403,15 @@ public sealed class YouthPlatform(KioskConfig.PlatformPart p, string? niceTax = 
     }
 
     /// <summary>재등록 결제 — 기존 키오스크와 같은 순서. pay: 카드 승인 함수(금액, 할부) → 결과</summary>
-    public async Task<JsonObject> RetakePayAsync(JsonObject member, JsonArray items, int installment, int expectedTotal, Func<int, int, NiceSale?, Task<PaymentResult>> pay, Func<JsonObject, JsonObject?, Task<bool>> print, CancellationToken ct, JsonObject? confirmedPlan = null, Func<Task<bool>>? reverseFirst = null, Action<string, int, int>? progress = null)
+    public async Task<JsonObject> RetakePayAsync(JsonObject member, JsonArray items, int installment, int expectedTotal, Func<int, int, NiceSale?, Task<PaymentResult>> pay, Func<JsonObject, JsonObject?, Task<bool>> print, CancellationToken ct, JsonObject? confirmedPlan = null, Func<Task<bool>>? reverseFirst = null, Action<string, int, int>? progress = null, PaymentRoute? route = null)
     {
         RequireWrite();
         if (!await paymentGate.WaitAsync(0, ct)) throw new KioskException("이미 접수를 처리하고 있어요.");
-        try { return await RegisterAsync(member, items, installment, expectedTotal, pay, print, ct, confirmedPlan, reverseFirst, progress); }
+        try { return await RegisterAsync(member, items, installment, expectedTotal, pay, print, ct, confirmedPlan, reverseFirst, progress, route); }
         finally { paymentGate.Release(); }
     }
 
-    async Task<JsonObject> RegisterAsync(JsonObject member, JsonArray selected, int installment, int expectedTotal, Func<int, int, NiceSale?, Task<PaymentResult>> pay, Func<JsonObject, JsonObject?, Task<bool>> print, CancellationToken ct, JsonObject? confirmedPlan = null, Func<Task<bool>>? reverseFirst = null, Action<string, int, int>? progress = null)
+    async Task<JsonObject> RegisterAsync(JsonObject member, JsonArray selected, int installment, int expectedTotal, Func<int, int, NiceSale?, Task<PaymentResult>> pay, Func<JsonObject, JsonObject?, Task<bool>> print, CancellationToken ct, JsonObject? confirmedPlan = null, Func<Task<bool>>? reverseFirst = null, Action<string, int, int>? progress = null, PaymentRoute? route = null)
     {
         var code = S(member["id"]);
         if (string.IsNullOrWhiteSpace(code) || selected.Count == 0) throw new KioskException("회원과 강좌를 확인해 주세요.");
@@ -425,7 +434,11 @@ public sealed class YouthPlatform(KioskConfig.PlatformPart p, string? niceTax = 
             throw new KioskException("수강료가 변경되었어요. 금액을 다시 확인해 주세요.");
         if (total == 0) throw new KioskException("전액 감면 강좌는 1층 안내데스크에서 신청해 주세요.");
         if (installment != 0 && (total < 50000 || installment is < 2 or > 12)) throw new KioskException("할부 개월 수를 확인해 주세요.");
-        var plan = await PrepareSaleAsync(items, quotes, total, ct);
+        var plan = await PrepareSaleAsync(items, quotes, total, ct, route);
+        bool regional = route != null && route.Method != "card";
+        if (regional && (confirmedPlan == null || installment != 0 || plan.Charges.Length != 1 ||
+            plan.Charges[0].Sale is not { Culture: false } || (route!.Method == "local" ? route.Voucher != null : route.Voucher?.Provider != route.Method)))
+            throw new KioskException("이 거래에는 지역화폐를 사용할 수 없어요. 다른 결제 방법을 선택해 주세요.");
         if ((confirmedPlan != null || plan.Charges.Any(c => c.Sale?.Culture == true)) &&
             !JsonNode.DeepEquals(confirmedPlan, plan.Summary()))
             throw new KioskException("결제 금액 구성이 바뀌었어요. 수강료를 다시 확인해 주세요.");
@@ -491,57 +504,71 @@ public sealed class YouthPlatform(KioskConfig.PlatformPart p, string? niceTax = 
         var cards = new JsonArray();
         try
         {
-            // One approval record per TID under the same registration. Finalize each course once.
-            foreach (var (charge, paid) in approvals)
+            if (route?.Voucher is { } voucher)
             {
-                var d = paid.Detail ?? [];
-                var salesSeq = await SeqAsync("CARD", day, ct);
-                var paySeq = await SeqAsync("PA", day, ct);
-                var now = scheduleNow.Now.AddMilliseconds(Environment.TickCount64 - started);
-                var appr = new Dictionary<string, string?>
-                {
-                    ["gubun"] = "D1", ["center_id"] = Center, ["sales_date"] = day, ["sales_seq"] = salesSeq.ToString(), ["trs_no"] = trsNo,
-                    ["card_no"] = (string?)d["cardNo"] ?? "", ["installment"] = installment.ToString("00"), ["approval_amount"] = charge.Amount.ToString(Inv),
-                    ["deal_type"] = "1", ["process_flag"] = "I", ["approval_no"] = paid.ApprovalNo ?? "", ["card_name"] = (string?)d["cardName"] ?? "",
-                    ["purchase_code"] = (string?)d["purchaseCode"] ?? "", ["card_affiliate"] = (string?)d["acquirer"] ?? "", ["terminal_id"] = (string?)d["terminalId"] ?? "",
-                    ["manual_yn"] = "N", ["cancel_yn"] = "N", ["response_code"] = (string?)d["responseCode"] ?? "0000", ["notice"] = (string?)d["notice"] ?? "",
-                    ["approval_date"] = (string?)d["approvalDate"] ?? now.ToString("yyyyMMdd"), ["approval_time"] = (string?)d["approvalTime"] ?? now.ToString("HHmmss"),
-                    ["state"] = "001", ["user_id"] = p.UserId, ["ip"] = Ip,
-                };
-                await PostForm("approval_insert", appr, ct);
-                posted.Add((salesSeq, paySeq, appr));
+                var (leg, payment) = approvals.Single();
+                if (!await voucher.FinalizeAsync(trsNo, total, leg.Sale!, payment, ct))
+                    throw new KioskException("상품권 수납 결과를 확인하지 못했습니다.");
                 cards.Add(new JsonObject
                 {
-                    ["name"] = appr["card_name"], ["no"] = Receipt.MaskCard(appr["card_no"]), ["installment"] = installment,
-                    ["approvalNo"] = paid.ApprovalNo, ["approvedAt"] = Stamp(appr["approval_date"], appr["approval_time"]),
-                    ["terminalId"] = appr["terminal_id"], ["amount"] = charge.Amount, ["vat"] = charge.Sale?.Vat,
-                    ["exempt"] = charge.Sale?.Exempt, ["culture"] = charge.Sale?.Culture ?? false
+                    ["approvalNo"] = payment.ApprovalNo, ["amount"] = total,
+                    ["approvedAt"] = Stamp((string?)payment.Detail?["approvalDate"], (string?)payment.Detail?["approvalTime"])
                 });
             }
-            for (var i = 0; i < items.Count; i++)
+            else
             {
-                var r = (JsonObject)items[i]!["raw"]!; var q = (JsonObject)quotes[i]!["quote"]!;
-                // A fully cultural line is linked to its own approval. Mixed lines retain deduct_price from the insert.
-                int part = posted.Count > 1 && I(q["Deduct_Amount"]) > 0 && I(q["Receive_Amount"]) == I(q["Deduct_Amount"]) ? 1 : 0;
-                var (salesSeq, paySeq, appr) = posted[part];
-                var upd = new Dictionary<string, string?>
+                // One approval record per TID under the same registration. Finalize each course once.
+                foreach (var (charge, paid) in approvals)
                 {
-                    ["gubun"] = "U1", ["center_id"] = Center, ["trs_no"] = trsNo, ["floor"] = "", ["start_date"] = S(q["Start_Date"]), ["start_time"] = "",
-                    ["end_date"] = S(q["End_Date"]), ["end_time"] = "", ["golfbox_no"] = "", ["use_time"] = "0", ["member_code"] = code,
-                    ["sales_division"] = S(r["Sales_Division"]), ["event_code"] = S(r["Event_Code"]), ["sales_code"] = S(r["Sales_Code"]),
-                    ["user_id"] = p.UserId, ["ip"] = Ip, ["golf_yn"] = "N", ["sales_seq"] = salesSeq.ToString(), ["payment_seq"] = paySeq.ToString(),
-                    ["approval_amount"] = appr["approval_amount"], ["card_no"] = appr["card_no"], ["approval_no"] = appr["approval_no"], ["card_name"] = appr["card_name"],
-                    ["purchase_code"] = appr["purchase_code"], ["card_affiliate"] = appr["card_affiliate"], ["terminal_id"] = appr["terminal_id"],
-                    ["response_code"] = appr["response_code"], ["notice"] = appr["notice"], ["approval_date"] = appr["approval_date"], ["approval_time"] = appr["approval_time"],
-                    ["location_code"] = S(r["Location_Code"]), ["locker_no"] = S(r["Locker_No"]), ["linked_trs_no"] = S(r["Linked_Trs_No"]),
-                    ["linked_trs_seq"] = S(r["Linked_Trs_Seq"]), ["new_yn"] = "N", ["locker_items"] = "",
-                };
-                await PostForm("Update_Save_Data", upd, ct);
+                    var d = paid.Detail ?? [];
+                    var salesSeq = await SeqAsync("CARD", day, ct);
+                    var paySeq = await SeqAsync("PA", day, ct);
+                    var now = scheduleNow.Now.AddMilliseconds(Environment.TickCount64 - started);
+                    var appr = new Dictionary<string, string?>
+                    {
+                        ["gubun"] = "D1", ["center_id"] = Center, ["sales_date"] = day, ["sales_seq"] = salesSeq.ToString(), ["trs_no"] = trsNo,
+                        ["card_no"] = (string?)d["cardNo"] ?? "", ["installment"] = installment.ToString("00"), ["approval_amount"] = charge.Amount.ToString(Inv),
+                        ["deal_type"] = "1", ["process_flag"] = "I", ["approval_no"] = paid.ApprovalNo ?? "", ["card_name"] = (string?)d["cardName"] ?? "",
+                        ["purchase_code"] = (string?)d["purchaseCode"] ?? "", ["card_affiliate"] = (string?)d["acquirer"] ?? "", ["terminal_id"] = (string?)d["terminalId"] ?? "",
+                        ["manual_yn"] = "N", ["cancel_yn"] = "N", ["response_code"] = (string?)d["responseCode"] ?? "0000", ["notice"] = (string?)d["notice"] ?? "",
+                        ["approval_date"] = (string?)d["approvalDate"] ?? now.ToString("yyyyMMdd"), ["approval_time"] = (string?)d["approvalTime"] ?? now.ToString("HHmmss"),
+                        ["state"] = "001", ["user_id"] = p.UserId, ["ip"] = Ip,
+                    };
+                    await PostForm("approval_insert", appr, ct);
+                    posted.Add((salesSeq, paySeq, appr));
+                    cards.Add(new JsonObject
+                    {
+                        ["name"] = appr["card_name"], ["no"] = Receipt.MaskCard(appr["card_no"]), ["installment"] = installment,
+                        ["approvalNo"] = paid.ApprovalNo, ["approvedAt"] = Stamp(appr["approval_date"], appr["approval_time"]),
+                        ["terminalId"] = appr["terminal_id"], ["amount"] = charge.Amount, ["vat"] = charge.Sale?.Vat,
+                        ["exempt"] = charge.Sale?.Exempt, ["culture"] = charge.Sale?.Culture ?? false
+                    });
+                }
+                for (var i = 0; i < items.Count; i++)
+                {
+                    var r = (JsonObject)items[i]!["raw"]!; var q = (JsonObject)quotes[i]!["quote"]!;
+                    // A fully cultural line is linked to its own approval. Mixed lines retain deduct_price from the insert.
+                    int part = posted.Count > 1 && I(q["Deduct_Amount"]) > 0 && I(q["Receive_Amount"]) == I(q["Deduct_Amount"]) ? 1 : 0;
+                    var (salesSeq, paySeq, appr) = posted[part];
+                    var upd = new Dictionary<string, string?>
+                    {
+                        ["gubun"] = "U1", ["center_id"] = Center, ["trs_no"] = trsNo, ["floor"] = "", ["start_date"] = S(q["Start_Date"]), ["start_time"] = "",
+                        ["end_date"] = S(q["End_Date"]), ["end_time"] = "", ["golfbox_no"] = "", ["use_time"] = "0", ["member_code"] = code,
+                        ["sales_division"] = S(r["Sales_Division"]), ["event_code"] = S(r["Event_Code"]), ["sales_code"] = S(r["Sales_Code"]),
+                        ["user_id"] = p.UserId, ["ip"] = Ip, ["golf_yn"] = "N", ["sales_seq"] = salesSeq.ToString(), ["payment_seq"] = paySeq.ToString(),
+                        ["approval_amount"] = appr["approval_amount"], ["card_no"] = appr["card_no"], ["approval_no"] = appr["approval_no"], ["card_name"] = appr["card_name"],
+                        ["purchase_code"] = appr["purchase_code"], ["card_affiliate"] = appr["card_affiliate"], ["terminal_id"] = appr["terminal_id"],
+                        ["response_code"] = appr["response_code"], ["notice"] = appr["notice"], ["approval_date"] = appr["approval_date"], ["approval_time"] = appr["approval_time"],
+                        ["location_code"] = S(r["Location_Code"]), ["locker_no"] = S(r["Locker_No"]), ["linked_trs_no"] = S(r["Linked_Trs_No"]),
+                        ["linked_trs_seq"] = S(r["Linked_Trs_Seq"]), ["new_yn"] = "N", ["locker_items"] = "",
+                    };
+                    await PostForm("Update_Save_Data", upd, ct);
+                }
             }
         }
         catch (Exception)
         {
-            Log.Warn($"[통합플랫폼] 카드 승인 후 등록 미확인. 재결제 금지, 거래번호 {trsNo}");
+            Log.Warn($"[통합플랫폼] 승인 후 등록 미확인. 재결제 금지, 거래번호 {trsNo}");
             return new JsonObject { ["receiptNo"] = trsNo, ["approvalNo"] = approvals[0].payment.ApprovalNo, ["amount"] = total, ["saved"] = false, ["printed"] = false };
         }
 
@@ -553,6 +580,7 @@ public sealed class YouthPlatform(KioskConfig.PlatformPart p, string? niceTax = 
             ["total"] = total,
             ["card"] = cards[0]!.DeepClone(),
         };
+        if (regional) receipt["paymentMethod"] = route!.Method;
         if (cards.Count > 1) receipt["cards"] = cards;
         if (niceTax != null)
         {
@@ -576,7 +604,7 @@ public sealed class YouthPlatform(KioskConfig.PlatformPart p, string? niceTax = 
             if (ci != null) business = new JsonObject { ["name"] = S(ci["ls_Corp_Name"]), ["ceo"] = S(ci["ls_president"]), ["number"] = S(ci["ls_Corp_Code"]), ["address"] = S(ci["ls_address"]), ["tel"] = S(ci["ls_Telephone"]) };
         }
         catch (Exception ex) { Log.Error("[통합플랫폼] 사업장 정보를 받지 못해 설정 값으로 출력", ex); }
-        bool needsReconciliation = plan.Charges.Any(c => c.Sale?.Culture == true);
+        bool needsReconciliation = regional || plan.Charges.Any(c => c.Sale?.Culture == true);
         try
         {
             var rc = await Get("CF_Receipt_Print", new Dictionary<string, string?> { ["as_center_id"] = Center, ["as_sales_date"] = day, ["as_trs_no"] = trsNo }, ct);
@@ -587,7 +615,7 @@ public sealed class YouthPlatform(KioskConfig.PlatformPart p, string? niceTax = 
                 {
                     bool matches = rows.All(x => S(x["trs_no"]) == trsNo && Num(x["receive_amount"]) >= 0 && Num(x["vat_amount"]) >= 0)
                         && rows.Sum(x => I(x["receive_amount"])) == total && rows.Sum(x => I(x["vat_amount"])) == plan.Vat;
-                    if (!matches || (needsReconciliation && rows.Sum(x => I(x["card_amount"])) != total))
+                    if (!matches || (needsReconciliation && route?.Voucher == null && rows.Sum(x => I(x["card_amount"])) != total))
                     {
                         needsReconciliation = true;
                         throw new KioskException("승인 금액과 플랫폼 전표 대조 필요");
@@ -742,9 +770,11 @@ public sealed class YouthPlatform(KioskConfig.PlatformPart p, string? niceTax = 
             var name = S((Rows(await Get("center/name", new Dictionary<string, string?> { ["Center_ID"] = Center }, ct)).FirstOrDefault())?["Corp_Name"]);
             var sys = Rows(await Get("system_setting", new Dictionary<string, string?> { ["Center_ID"] = Center }, ct)).FirstOrDefault();
             var regular = S(sys?["Terminal_ID1"]);
-            var culture = S(sys?["Terminal_Culture"]);
-            bool ready = NiceSale.ValidTerminal(culture) && culture != regular && S(sys?["Deduct_Use_Yn"]) == "Y";
-            var status = $"VAN {S(sys?["Van_Gubun"])} · 일반 {(NiceSale.ValidTerminal(regular) ? "등록" : "미등록")} · 문화비 {(ready ? "등록" : "설정 필요")}";
+            var remote = S(sys?["Terminal_Culture"]).Trim();
+            var culture = NicePlan.CultureTerminal(remote, registeredCulture);
+            var source = remote.Length > 0 ? "플랫폼" : "기기";
+            bool ready = NiceSale.ValidTerminal(culture) && !culture.Equals(regular, StringComparison.OrdinalIgnoreCase) && S(sys?["Deduct_Use_Yn"]) == "Y";
+            var status = $"VAN {S(sys?["Van_Gubun"])} · 일반 {(NiceSale.ValidTerminal(regular) ? "등록" : "미등록")} · 문화비 {(ready ? source + " 등록" : remote != "" && culture == "" ? "등록 번호 불일치" : "설정 필요")}";
             return new TestResult(niceTax == null || (S(sys?["Van_Gubun"]) == "04" && NiceSale.ValidTerminal(regular) && (!cultureSplit || ready)),
                 $"통합플랫폼 로그인 완료 · {(name.Length > 0 ? name : "센터 " + Center)} · {status}{(p.Write ? "" : " · 읽기 전용")}");
         }

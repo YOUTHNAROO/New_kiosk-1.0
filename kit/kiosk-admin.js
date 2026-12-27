@@ -17,6 +17,7 @@
   const on = (s, path) => RT().getPath(s, path);
 
   /* 설정 화면 구성 — 항목을 더하려면 여기에 한 줄 추가 */
+  const providers = [['seoulPay', '서울Pay+'], ['zeroPay', '제로페이']];
   const SECTIONS = [
     { id: 'basic', icon: 'home', title: '기본 정보', desc: '이 키오스크의 이름과 설치 위치예요. 설치 위치는 처음 화면 위쪽 로고 옆에 보여요.', fields: [
       { key: 'kiosk.location', label: '설치 위치', type: 'text', placeholder: '예: 1층 로비' },
@@ -73,14 +74,33 @@
     { id: 'card', icon: 'card', title: '카드 결제기', desc: '재수강 수강료를 받는 카드 결제기예요. 결제 대행사(VAN) 프로그램과 연결해요.', fields: [
       { key: 'card.mode', eng: true, label: '연결 방식', type: 'choice', options: [['niceDll', 'NICE 원본 DLL (32비트)'], ['niceVcat', 'NICE VCAT (HTTP)'], ['agent', '결제 에이전트'], ['off', '사용 안 함']], help: '사용 안 함이면 결제 방법에서 카드·지역화폐 카드가 사라져요.' },
       { key: 'card.vatPolicy', eng: true, label: 'NICE 부가세', type: 'choice', options: [['server', '플랫폼 금액만 사용'], ['item', '누락 시 강좌별 내세 계산']], showIf: (s) => ['niceDll','niceVcat'].includes(s.card.mode), help: '기관과 VAN사가 확인한 방식만 사용하세요. 원본 DLL 방식은 VCAT 설정을 바꾸지 않아요.' },
-      { key: 'card.cultureSplit', eng: true, label: '문화비 전용 승인 · 분리 결제', type: 'toggle', showIf: s => ['niceDll','niceVcat'].includes(s.card.mode), help: '문화비 전용 단말기 번호와 플랫폼의 복수 승인 저장을 확인한 뒤 켜세요. 분리 결제는 일시불로 진행합니다.' },
+      { key: 'card.cultureTerminalId', label: '문화비 전용 단말기 번호', type: 'secret', digits: 10, showIf: s => ['niceDll','niceVcat'].includes(s.card.mode) && !s.card.clearCultureTerminalId,
+        help: s => (s.card.cultureTerminalRegistered ? '기기에 등록됨. ' : '') + '통합플랫폼 번호가 비어 있을 때 쓰는 영문·숫자 10자리입니다. 비워 두면 유지합니다.' },
+      { key: 'card.clearCultureTerminalId', label: '기기 등록 번호 삭제', type: 'toggle', showIf: s => ['niceDll','niceVcat'].includes(s.card.mode) && s.card.cultureTerminalRegistered, help: '저장하면 기기에서 지웁니다. 플랫폼에 등록된 번호는 유지합니다.' },
+      { key: 'card.cultureSplit', label: '문화비 전용 승인 · 분리 결제', type: 'toggle', showIf: s => ['niceDll','niceVcat'].includes(s.card.mode), help: '문화비 전용 단말기 번호와 플랫폼의 복수 승인 저장을 확인한 뒤 켜세요. 분리 결제는 일시불로 진행합니다.' },
       { key: 'card.agentUrl', eng: true, label: '결제 에이전트 주소', type: 'text', placeholder: 'http://127.0.0.1:8090', showIf: (s) => s.card.mode === 'agent' },
       { key: 'card.van', eng: true, label: 'VAN사', type: 'choice', showIf: (s) => s.card.mode === 'agent',
         options: [['KICC', '한국정보통신(KICC)'], ['NICE', 'NICE정보통신'], ['KIS', 'KIS정보통신'], ['KSNET', 'KSNET'], ['SMARTRO', '스마트로'], ['KOCES', '코세스(KOCES)'], ['JTNET', 'JTNet'], ['DAOU', '다우데이타'], ['ETC', '기타']] },
       { key: 'card.vanOther', eng: true, label: 'VAN사 이름', type: 'text', showIf: (s) => s.card.mode === 'agent' && s.card.van === 'ETC' },
       { key: 'card.terminalId', eng: true, label: '단말기 번호 (TID)', type: 'text', showIf: (s) => s.card.mode === 'agent' },
     ], test: { target: 'card', label: '결제기 연결 확인' } },
-    { id: 'payments', icon: 'receipt', title: '결제 내역', desc: '이 키오스크에서 받은 카드 결제예요. 잘못 결제된 건은 여기서 바로 취소해요. 결제를 취소하면 회원관리 시스템에도 바로 알려서 수강 신청이 함께 정리돼요.', custom: 'payments' },
+    { id: 'regional', icon: 'won', title: '지역화폐', desc: 'NICE 연결 기기에서 이용합니다. 지역화폐는 일시불로 결제하며 문화비가 포함된 강좌에는 표시하지 않습니다.', fields: [
+      { key: 'card.localCard', label: '지역화폐 카드', type: 'toggle', help: 'NICE로 수납 가능한 가맹점만 켜세요. 카드 종류는 자동 판별하지 않습니다.' },
+      { key: 'card.localTerminalId', label: '지역화폐 카드 단말기 번호', type: 'secret', digits: 10, showIf: s => s.card.localCard && !s.card.clearLocalTerminalId,
+        help: s => s.card.localTerminalRegistered ? '등록됨. 비워 두면 유지합니다.' : '지역화폐 전용 번호가 있으면 영문·숫자 10자리를 입력하세요. 없으면 일반 단말기를 사용합니다.' },
+      { key: 'card.clearLocalTerminalId', label: '지역화폐 전용 번호 삭제', type: 'toggle', showIf: s => s.card.localCard && s.card.localTerminalRegistered, help: '삭제 후에는 일반 단말기 번호를 사용합니다.' },
+      ...providers.flatMap(([id, label]) => {
+        const prefix = 'card.' + id + '.', showIf = s => s.card[id].enabled;
+        return [
+          { key: prefix+'enabled', label, type: 'toggle', help: '모바일 상품권 · 스캐너와 수납 에이전트 연결을 확인한 뒤 표시합니다.' },
+          { key: prefix+'merchant', label: label+' 가맹점 ID', type: 'text', digits: 40, kbd: 'en', showIf },
+          { key: prefix+'port', label: label+' 에이전트 포트', type: 'number', digits: 5, showIf, help: '이 PC의 127.0.0.1로만 연결합니다.' },
+          { key: prefix+'key', label: label+' 연결 키', type: 'secret', digits: 64, showIf,
+            help: s => (s.card[id].paired ? '등록됨. ' : '') + '에이전트와 공유하는 64자리 16진수 키입니다. 가맹점이나 포트 변경 시 다시 등록하세요.' },
+        ];
+      }),
+    ] },
+    { id: 'payments', icon: 'receipt', title: '결제 내역', desc: '카드·모바일 상품권의 승인을 취소할 수 있어요. 통합플랫폼의 수강 등록은 짐어스에서 별도로 취소하세요.', custom: 'payments' },
     { id: 'parking', icon: 'car', title: '주차 등록', desc: '회원증을 대면 회원 정보에 등록된 차량의 입차 기록을 주차관제 시스템에서 찾아 무료 주차를 바로 적용해요. 입차 기록이 없으면 차량 번호 뒤 4자리로 찾아요.', fields: [
       { key: 'parking.mode', eng: true, label: '연결 방식', type: 'choice', options: [['api', '주차관제 API'], ['off', '사용 안 함']] },
       { key: 'parking.apiUrl', eng: true, label: 'API 주소', type: 'text', placeholder: 'http://192.168.0.20:8080', showIf: (s) => s.parking.mode === 'api' },
@@ -118,6 +138,16 @@
     { const r = Number(s.screen.resultSeconds == null ? 15 : s.screen.resultSeconds); if (!(r >= 3 && r <= 60)) return ['basic', '완료 화면 시간은 3–60초로 정해 주세요.']; }
     if (!url(s.server.url)) return ['server', '관리 서버의 HTTPS 주소를 확인하세요.'];
     if (['niceDll','niceVcat'].includes(s.card.mode)) s.card.van = 'NICE';
+    for (const [id, label] of providers) {
+      const p = s.card[id];
+      if (p.enabled && !/^[A-Za-z0-9_-]{1,40}$/.test(p.merchant)) return ['regional', label + ' 가맹점 ID를 확인해 주세요.'];
+      if (p.key && (!/^[0-9a-fA-F]{64}$/.test(p.key) || /^0+$/.test(p.key))) return ['regional', label + ' 연결 키는 64자리 16진수입니다.'];
+      if (!Number.isInteger(p.port) || p.port < 1024 || p.port > 65535) return ['regional', label + ' 포트는 1024부터 65535까지 입력해 주세요.'];
+    }
+    if (s.card.clearLocalTerminalId) s.card.localTerminalId = '';
+    if (s.card.localTerminalId && (!/^[a-zA-Z0-9]{10}$/.test(s.card.localTerminalId) || s.card.localTerminalId === '0000000000')) return ['regional', '지역화폐 단말기 번호는 영문·숫자 10자리로 입력해 주세요.'];
+    if (s.card.clearCultureTerminalId) s.card.cultureTerminalId = '';
+    if (s.card.cultureTerminalId && (!/^[a-zA-Z0-9]{10}$/.test(s.card.cultureTerminalId) || s.card.cultureTerminalId === '0000000000')) return ['card', '문화비 단말기 번호는 영문·숫자 10자리로 입력해 주세요.'];
     if (s.card.mode === 'agent' && (!s.card.agentUrl || !url(s.card.agentUrl))) return ['card', '결제 에이전트 주소를 http:// 로 적어 주세요.'];
     if (s.parking.mode === 'api' && (!s.parking.apiUrl || !url(s.parking.apiUrl))) return ['parking', '주차관제 API 주소를 http:// 로 적어 주세요.'];
     { const m = Number(s.parking.memberMinutes); if (!(m >= 10 && m <= 1440)) return ['parking', '회원 무료 주차 시간은 10–1440분으로 적어 주세요.']; }
@@ -333,6 +363,8 @@
         h('h3', null, sec.title), h('p', { class: 'kka-desc' }, sec.desc),
         fields.length ? h('div', { class: 'kka-card' }, fields.map(fieldEl)) : null,
         sec.test && eng ? testRow(sec.test) : null,
+        ...providers.map(([id, label]) => sec.id === 'regional' && form.card[id].enabled ? testRow({target:id,label:label+' 연결 확인'}) : null),
+        sec.id === 'card' && ['niceDll','niceVcat'].includes(form.card.mode) && form.member.mode === 'platform' ? testRow({target:'platform',label:'단말기 등록 확인'}) : null,
         sec.custom === 'refunds' ? refundsEl() : null,
         sec.custom === 'receiptPreview' ? receiptPreviewEl() : null,
         sec.custom === 'payments' ? paymentsEl() : null,
@@ -353,7 +385,7 @@
       const id = 'kka-' + f.key.replace(/\./g, '-');
       const set = (val, rerender) => { R.setPath(form, f.key, val); if (rerender) render(); else chrome(); };
       const label = h('span', { class: 'kka-label', id: id + '-l' }, f.label);
-      const help = f.help ? h('span', { class: 'kka-help' }, f.help) : null;
+      const help = f.help ? h('span', { class: 'kka-help' }, typeof f.help === 'function' ? f.help(form) : f.help) : null;
       if (f.type === 'toggle') {
         return h('div', { class: 'kka-toggle' }, h('div', { class: 'kka-field' }, label, help),
           h('button', { class: 'kka-switch', role: 'switch', 'aria-checked': String(f.defaultOn ? v !== false : !!v), 'aria-labelledby': id + '-l', onclick: () => set(!(f.defaultOn ? v !== false : !!v), true) }));
@@ -381,7 +413,7 @@
         const isNum = f.type === 'number' || f.numeric;
         ctl = h('input', {
           class: 'kka-input', id, type: f.type === 'secret' ? 'password' : 'text',
-          inputmode: isNum ? 'none' : null, readonly: isNum ? true : null, maxlength: isNum ? String(f.digits || 4) : null,
+          inputmode: isNum ? 'none' : null, readonly: isNum ? true : null, maxlength: isNum ? String(f.digits || 4) : f.digits || null,
           onclick: isNum ? (e) => openPad(e.currentTarget, f.label, f.digits || 4) : null,
           autocomplete: 'off', spellcheck: 'false', 'aria-labelledby': id + '-l', 'aria-label': f.label,
           'data-kbd-mode': f.kbd || (f.type === 'secret' || /url|Url|kiosk.id|terminalId|vanOther/.test(f.key) ? 'en' : null),
@@ -679,7 +711,7 @@
         manual: ['통합플랫폼 취소 필요', 'rejected'] };
       const cancel = async (p) => {
         const ok = await kiosk.confirm({ title: `${won(p.amount)} 결제를 취소할까요?`, message: `${p.item} · 승인번호 ${p.approvalNo}. 결제기에서 카드를 넣으라고 나오면 결제한 카드를 넣어 주세요. `
-          + (p.split ? '선택한 승인 한 건만 취소합니다. 같은 거래번호의 다른 승인도 확인하세요. ' : '') + (p.platform ? `카드 결제만 취소돼요. 통합플랫폼 수강 등록(거래번호 ${p.receiptNo || '-'})은 짐어스 관리 프로그램에서 따로 취소해 주세요.` : '취소하면 회원관리 시스템에도 알려요.'), okLabel: '결제 취소', cancelLabel: '닫기' });
+          + (p.split ? '선택한 승인 한 건만 취소합니다. 같은 거래번호의 다른 승인도 확인하세요. ' : '') + (p.platform ? `결제 승인만 취소돼요. 통합플랫폼 수강 등록(거래번호 ${p.receiptNo || '-'})은 짐어스 관리 프로그램에서 따로 취소해 주세요.` : '취소하면 회원관리 시스템에도 알려요.'), okLabel: '결제 취소', cancelLabel: '닫기' });
         if (!ok) return;
         try { const r = await kiosk.busy(store.cancelPayment(p.id), '결제를 취소하는 중'); kiosk.toast((r && r.message) || '결제를 취소했어요.'); }
         catch (e) { kiosk.toast(e.message || '결제를 취소하지 못했어요.'); }

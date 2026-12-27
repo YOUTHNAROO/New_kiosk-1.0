@@ -3,7 +3,7 @@ using System.Text.Json.Nodes;
 namespace MapoKiosk.Server;
 
 /* --------------------------------------------------------------------------
-   결제 현황 — 키오스크에서 승인·취소된 카드 결제 기록 (키오스크 payments.json 의 사본)
+   결제 현황 — 키오스크에서 승인·취소된 카드·상품권 결제 기록 (키오스크 payments.json 의 사본)
    키오스크 → POST /api/kiosk/payments (기기 키, 같은 kioskId+localId 면 고쳐 씀)
    관리 웹  → GET  /api/payments?from=yyyy-MM-dd&to=yyyy-MM-dd&kioskId=
    카드 취소는 결제기가 있는 키오스크(관리자 화면 > 결제 내역)에서 함. 회원 이름은 가려서 저장.

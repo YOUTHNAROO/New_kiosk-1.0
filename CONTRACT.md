@@ -89,6 +89,13 @@
 - `printer.connection`: `driver`(윈도우에 설치된 프린터 `name`) · `serial`(COM 포트 `port`·`baud`로 ESC/POS 직접 출력, 한글 CP949, `feedLines` 줄 올린 뒤 자름 — 기존 키오스크는 COM1 · 115200). `baud`: 9600 · 19200 · 38400 · 57600 · 115200
 - `staffCall.url`: 비우면 `{server.url}/api/kiosk/staff-calls`
 
+### 문화비와 지역화폐
+
+- `card.cultureTerminalId` 및 `card.localTerminalId`는 NICE 전용 TID입니다. 미입력은 유지합니다. 명시적인 삭제는 각각 `clearCultureTerminalId`와 `clearLocalTerminalId`를 사용합니다. 화면과 기기 보고에는 `cultureTerminalRegistered` 및 `localTerminalRegistered`만 공개합니다.
+- `card.localCard`, `card.seoulPay.enabled`, `card.zeroPay.enabled`는 각각 기본 false입니다. 서비스별 `merchant`는 영문·숫자·밑줄·하이픈 1~40자, `port`는 로컬 1024~65535입니다. `key`는 로컬 관리자만 입력하며 공개 상태는 `paired`입니다. 연결 확인용 `device.test`의 대상은 `seoulPay`와 `zeroPay`입니다.
+- `platform.retakeQuote`의 첫 항목은 `paymentMethods` 배열도 제공합니다. `platform.retakePay`는 화면이 선택한 `paymentMethod`를 `card`, `local`, `seoulPay`, `zeroPay` 중에서 검증합니다. 임의 표시명을 승인 근거로 사용하지 않습니다. 두 상품권의 [로컬 에이전트 요청과 응답](docs/지역화폐.md)은 기기별로 인증합니다.
+- 일반과 지역화폐 실물 카드는 NICE 원승인 정보로 취소합니다. 상품권은 원결제사, 가맹점, 기기, 센터, 거래번호와 승인 정보를 사용합니다. 원격 결제 목록에 연동 프로그램의 거래 참조 ID를 전송하지 않습니다.
+
 ### 배치도 설정
 
 `wayfinding`은 미설정 시 null이며 최초 위치는 1층 로비입니다. 도면의 좌표 단위는 원본 1920 × 1080 기준입니다. 관리 화면은 현재 위치와 경유점을 정수로 저장합니다. 도착점과 방향은 wayfinding.shared.floors의 해당 층을 사용하며 미설정인 층은 원본 출구를 사용합니다.
@@ -123,7 +130,7 @@
 ```json
 {
   "kioskId": "KIOSK-01", "name": "1층 로비 키오스크", "location": "1층 로비",
-  "appVersion": "1.5.3", "webVersion": "bundled",
+  "appVersion": "1.5.4", "webVersion": "bundled",
   "screen": "home", "uptimeSec": 3600, "updateStatus": null,
   "devices": { "printer": "ok", "card": "off", "parking": "off" },
   "settings": { "...KioskSettings, 비밀값은 빈 문자열": "" }

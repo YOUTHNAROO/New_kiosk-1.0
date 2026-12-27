@@ -179,6 +179,95 @@ api.Deduction = 12000;
 var full = (await splitClient.RetakeQuoteAsync("M", selected, ct))[0]!["paymentPlan"]!.AsObject();
 Check((bool?)(await Split("", full))["saved"] == true && sent == 1 && api.Approvals.Single().Contains("terminal_id=TESTTEST02"), "culture-only charge");
 api.Deduction = 0;
+var pc = new KioskConfig();
+pc.Card.Mode = "niceDll";
+pc.Member.Platform = config;
+await Reject(() => Task.FromResult(PaymentRoute.Choose(pc, "seoulPay", 0)));
+await Reject(() => Task.FromResult(PaymentRoute.Choose(pc, "local", 0)));
+await Reject(() => Task.FromResult(PaymentRoute.Choose(pc, "cash", 0)));
+pc.Card.LocalCard = pc.Card.SeoulPay.Enabled = true;
+pc.Card.SeoulPay.Merchant = "unit";
+await Reject(() => Task.FromResult(PaymentRoute.Choose(pc, "seoulPay", 0)));
+pc.Card.SeoulPay.Key = Convert.ToHexString(System.Security.Cryptography.RandomNumberGenerator.GetBytes(32));
+Check(!JsonSerializer.Serialize(pc.Masked()).Contains(pc.Card.SeoulPay.Key) && pc.Masked().Card.SeoulPay.Paired, "local pairing status only");
+var changed = pc.Masked();
+changed.Card.SeoulPay.Port++;
+changed.KeepSecretsFrom(pc);
+Check(changed.Card.SeoulPay.Key == "", "changed endpoint invalidates key");
+foreach (var m in new[] { "local", "seoulPay", "zeroPay" })
+    await Reject(() => Task.FromResult(PaymentRoute.Choose(pc, m, 2)));
+var terminalApi = new VoucherHandler(pc.Card.SeoulPay.Key);
+using var voucherHttp = new HttpClient(terminalApi);
+var terminal = new VoucherTerminal(pc, "seoulPay", voucherHttp);
+var method = PaymentRoute.Choose(pc, "seoulPay", 0) with { Voucher = terminal };
+pc.Card.LocalTerminalId = "TESTTEST03";
+var physical = PaymentRoute.Choose(pc, "local", 0);
+Check((await terminal.CheckAsync(ct)).Ok, "paired capabilities");
+var side = new NiceSale("TESTTEST01", 1091, 0);
+foreach (string failure in new[]{"mac", "provider", "nonce", "amount", "merchant", "method", "vat", "tx", "timeout", "missing"})
+{
+    terminalApi.Fault = failure;
+    int attempts = terminalApi.Actions.Count;
+    var result = await terminal.ApproveAsync("TEST", 12000, side, ct);
+    Check(result.Uncertain && !result.Approved && terminalApi.Actions.Count == attempts + 1, "reject unverified voucher " + failure);
+}
+terminalApi.Fault = "declined";
+Check(await terminal.ApproveAsync("TEST", 12000, side, ct) is { Approved: false, Uncertain: false }, "verified decline");
+terminalApi.Fault = "mac";
+Check(!(await terminal.CheckAsync(ct)).Ok, "health requires authenticated response");
+terminalApi.Fault = "";
+var one = (await splitClient.RetakeQuoteAsync("M", selected, ct))[0]!["paymentPlan"]!.AsObject();
+string number = "";
+JsonObject record = new();
+async Task<JsonObject> Regional(PaymentRoute route, JsonObject plan)
+{
+    api.Calls.Clear();
+    terminalApi.Actions.Clear();
+    return await splitClient.RetakePayAsync(member, items, 0, 12000, async (amount, _, sale) =>
+    {
+        if (route.Method == "local") return new PaymentResult(true, "CASE", null, new JsonObject { ["terminalId"] = sale!.Terminal });
+        var paid = await route.Voucher!.ApproveAsync(number, amount, sale!, ct);
+        if (paid.Approved) record = new JsonObject { ["amount"] = amount, ["receiptNo"] = number, ["approvalNo"] = paid.ApprovalNo,
+            ["voucher"] = route.Voucher.Metadata(paid, sale!) };
+        return paid;
+    }, (r, _) => Task.FromResult((string?)r["paymentMethod"] == route.Method && !r.ToJsonString().Contains("PRIVATE")),
+        ct, plan, progress: (id, _, _) => number = id, route: route);
+}
+api.Deduction = 4000;
+await Reject(() => Regional(method, preview));
+await Reject(() => Regional(physical, preview));
+Check(api.Count("Insert_Save_Data_Multi") == 0 && terminalApi.Actions.Count == 0, "regional never suppresses culture");
+api.Deduction = 0;
+api.Fault = "regional";
+Check((bool?)(await Regional(physical, one))["printed"] == true && api.Count("approval_insert") == 1 &&
+    api.Count("Update_Save_Data") == 1 && terminalApi.Actions.Count == 0 && api.Approvals.Last().Contains("terminal_id=TESTTEST03"), "physical card registered under separate TID");
+await Reject(() => Regional(physical with { LocalTerminal = "testtest02" }, one));
+Check(api.Count("Insert_Save_Data_Multi") == 0, "local TID cannot be a culture TID");
+api.Fault = "voucher";
+Check((bool?)(await Regional(method, one))["printed"] == true && api.Count("approval_insert") == 0 &&
+    api.Count("Update_Save_Data") == 0 && string.Join(",",terminalApi.Actions) == "approve,finalize", "voucher without card posting");
+Check((await terminal.CancelAsync(record, ct)).Cancelled, "voucher cancellation");
+pc.Card.ZeroPay.Enabled = true;
+pc.Card.ZeroPay.Key = pc.Card.SeoulPay.Key;
+pc.Card.ZeroPay.Merchant = pc.Card.SeoulPay.Merchant;
+var zero = new VoucherTerminal(pc, "zeroPay", voucherHttp);
+await Reject(() => zero.CancelAsync(record, ct));
+var zeroRoute = PaymentRoute.Choose(pc, "zeroPay", 0) with { Voucher = zero };
+Check((bool?)(await Regional(zeroRoute, one))["printed"] == true && (string?)record["voucher"]?["provider"] == "zeroPay" &&
+    (await zero.CancelAsync(record, ct)).Cancelled, "separate ZeroPay approval and cancellation");
+await Reject(() => terminal.CancelAsync(record, ct));
+await Regional(method, one);
+terminalApi.Fault = "amount";
+Check((await terminal.CancelAsync(record, ct)).Uncertain, "wrong cancel reply");
+terminalApi.Fault = "finalize";
+Check((bool?)(await Regional(method, one))["saved"] == false && terminalApi.Actions.Count == 2, "posting failure stops once");
+terminalApi.Fault = "timeout";
+Check((bool?)(await Regional(method, one))["paymentUnknown"] == true && terminalApi.Actions.Count == 1 &&
+    api.Count("kiosk_member_cancel") == 0, "uncertain voucher remains pending");
+terminalApi.Fault = "";
+api.Fault = "";
+Check((bool?)(await Regional(method, one))["reconcile"] == true, "missing platform receipt");
+Console.WriteLine("Regional eligibility, signed voucher, cancellation, no card posting or retries, receipt reconciliation OK");
 api.Fault = "wrongCenter";
 await Reject(() => new YouthPlatform(config).RetakeListAsync("M", ct));
 Console.WriteLine("Platform periods, closing times, holiday, polling, quote validation, write gate, approval, receipt, member, entry and refund order OK");
@@ -256,6 +345,11 @@ setting["Deduct_Use_Yn"] = "Y";
 setting["Terminal_Culture"] = "TESTTEST02";
 lines.Add(new JsonObject { ["raw"] = new JsonObject { ["Vat_Yn"] = "N" } });
 bill.Add(new JsonObject { ["amount"] = 3300, ["quote"] = new JsonObject { ["Deduct_Amount"] = 3300, ["Vat_Amount"] = 0 } });
+setting["Terminal_Culture"] = "";
+Check(NicePlan.Prepare(setting, lines, bill, 14300, "server", true, "TESTTEST02").Charges.Last().Sale?.Terminal == "TESTTEST02", "fallback to registered TID");
+await Reject(() => Task.FromResult(NicePlan.Prepare(setting, lines, bill, 14300, "server", true, "testtest01")));
+setting["Terminal_Culture"] = "TESTTEST02";
+await Reject(() => Task.FromResult(NicePlan.Prepare(setting, lines, bill, 14300, "server", true, "TESTTEST03")));
 var mixed = NicePlan.Prepare(setting,lines,bill,14300,"server",true);
 Check(mixed.Charges.Length == 2 && mixed.Vat == 1000 && mixed.Exempt == 3300 && mixed.Charges[1].Amount == 4300 &&
     mixed.Charges[1].Sale is { Culture: true, Vat: 91, Exempt: 3300 } &&
@@ -272,15 +366,34 @@ try
     KioskSettings.DataDir = scratch.FullName;
     var store = new ConfigStore(new KioskSettings());
     merged.Card.LocalDll = @"C:\Gymus\NVCAT.dll";
+    merged.Card.CultureTerminalId = "TESTTEST02";
+    merged.Card.LocalTerminalId = "TESTTEST03";
+    merged.Card.SeoulPay.Key = pc.Card.SeoulPay.Key;
+    merged.Card.ZeroPay.Key = Convert.ToHexString(System.Security.Cryptography.RandomNumberGenerator.GetBytes(32));
     store.SaveLocal(merged);
     var disk = JsonNode.Parse(File.ReadAllText(ConfigStore.FilePath))!;
     Check((string?)disk["member"]?["platform"]?["apiKey"] == "" && (string?)disk["localPlatformKey"] == "protected", "isolated local key slot");
     var restored = new ConfigStore(new KioskSettings()).Current;
     Check(restored.Card.LocalDll == merged.Card.LocalDll && !JsonSerializer.Serialize(restored.Masked()).Contains("NVCAT.dll") && restored.Member.Platform.ApiKey == "unit" && !JsonSerializer.Serialize(restored.Masked()).Contains("protected"), "restored key remains local");
+    Check(restored.Card.SeoulPay.Key == merged.Card.SeoulPay.Key && restored.Card.ZeroPay.Key == merged.Card.ZeroPay.Key &&
+        !disk.ToJsonString().Contains(merged.Card.ZeroPay.Key) && !disk.ToJsonString().Contains(merged.Card.SeoulPay.Key) &&
+        restored.Card.LocalTerminalId == "TESTTEST03" && !disk.ToJsonString().Contains("TESTTEST03"), "independent protected payment slots");
+    Check(restored.Card.Mode == "niceDll" && !disk.ToJsonString().Contains("TESTTEST02") &&
+        restored.Card.CultureTerminalId == "TESTTEST02" && restored.Masked().Card is { CultureTerminalRegistered: true, CultureTerminalId: "" }, "NICE mode, protected TID and masked status after restart");
+    var update = restored.Masked();
+    update.Revision++;
+    update.Card.ZeroPay.Key = pc.Card.SeoulPay.Key;
+    Check(store.ApplyFromServer(update) && store.Current.Card.CultureTerminalId == "TESTTEST02", "blank retains TID");
+    Check(store.Current.Card.ZeroPay.Key == merged.Card.ZeroPay.Key, "remote cannot replace agent key");
+    update = store.Current.Masked();
+    update.Card.ClearCultureTerminalId = true;
+    store.SaveLocal(update);
+    Check(new ConfigStore(new KioskSettings()).Current.Card is { CultureTerminalId: "", ClearCultureTerminalId: false }, "explicit erase");
     var ledger = new PaymentStore();
     var row = ledger.Add("TEST", 11000, "lesson", "card");
     string id = (string)row["id"]!;
     ledger.Set(id, new JsonObject { ["nice"] = new JsonObject { ["terminal"] = "TESTTEST01" },
+        ["voucher"] = new JsonObject { ["transactionId"] = "TESTTEST01" },
         ["receipt"] = new JsonObject { ["card"] = new JsonObject { ["terminalId"] = "TESTTEST01" } } });
     Check(!ledger.List().ToJsonString().Contains("TESTTEST01") && ledger.BeginCancellation(id), "private cancellation metadata");
     Check(!new PaymentStore().BeginCancellation(id), "pending cancel survives restart");
@@ -328,7 +441,7 @@ sealed class Handler : HttpMessageHandler
             "repayment_recalc" => new { Member_Code = Fault == "otherMember" ? "X" : "M", Sales_Code = "S", Unit_Price = "12000",
                 Deduct_Amount = Deduction, Receive_Amount = Fault == "amount" ? (int?)null : 12000, Month_Qty = "01", Start_Date = "20261101", End_Date = "20261130" },
             "trs_no" => new { State = 1 },
-            "CF_Receipt_Print" when Deduction > 0 => new { trs_no = "202610200001", receive_amount = 12000, card_amount = Fault == "mismatch" ? 8000 : 12000, vat_amount = 1091 },
+            "CF_Receipt_Print" when Deduction > 0 || Fault is "regional" or "voucher" => new { trs_no = "202610200001", receive_amount = 12000, card_amount = Fault == "voucher" ? 0 : Fault == "mismatch" ? 8000 : 12000, vat_amount = 1091 },
             _ => null
         };
         object payload = op == Fault ? new { } : op == "p"
@@ -360,10 +473,48 @@ public class KioskSettings
 }
 static class LocalPlatformKey
 {
-    public static string Protect(string value) => value == "unit" ? "protected" : "";
-    public static string Restore(string value) => value == "protected" ? "unit" : "";
+    static readonly Dictionary<string, string> Slots = [];
+    public static string Protect(string value)
+    {
+        if (value == "") return "";
+        string name = value == "unit" ? "protected" : Guid.NewGuid().ToString("N");
+        Slots[name] = value;
+        return name;
+    }
+    public static string Restore(string value) => Slots.GetValueOrDefault(value) ?? "";
 }
 static class ServerClient
 {
     public static bool Trusted(string? url) => url?.StartsWith("https://") == true;
+}
+
+sealed class VoucherHandler(string key) : HttpMessageHandler
+{
+    public List<string> Actions = [];
+    public string Fault = "";
+    string Mac(string direction, string body) => Convert.ToHexString(System.Security.Cryptography.HMACSHA256.HashData(
+        Convert.FromHexString(key), System.Text.Encoding.UTF8.GetBytes(direction + "\n" + body)));
+    protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage req, CancellationToken ct)
+    {
+        var action = req.RequestUri!.Segments.Last();
+        Actions.Add(action);
+        var body = await req.Content!.ReadAsStringAsync(ct);
+        if (req.RequestUri.Host != "127.0.0.1" || req.Headers.GetValues("X-Voucher-MAC").Single() != Mac("request", body) ||
+            body.Contains(key) || body.Contains("member")) throw new Exception("invalid request");
+        if (Fault == "timeout") throw new TaskCanceledException();
+        var j = JsonNode.Parse(body)!.AsObject();
+        j["status"] = action switch { "health" => "ready", "approve" => "approved", "finalize" => "posted", _ => "cancelled" };
+        j["scanner"] = true; j["platform"] = true; j["cancel"] = true;
+        j["approvalNo"] = "A1"; j["transactionId"] = "PRIVATE";
+        j["approvedAt"] = "20261020105556";
+        if (Fault is "provider" or "method" or "nonce" or "merchant") j[Fault] = "unexpected";
+        if (Fault is "amount" or "vat") j[Fault] = 42;
+        if (Fault == "tx") j.Remove("transactionId");
+        if (Fault == "missing") j.Remove("approvalNo");
+        if (Fault == "declined" || Fault == action) j["status"] = "declined";
+        string response = j.ToJsonString();
+        var reply = new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent(response) };
+        reply.Headers.Add("X-Voucher-MAC", Mac("response", Fault == "mac" ? "unrelated" : response));
+        return reply;
+    }
 }

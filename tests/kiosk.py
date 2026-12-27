@@ -76,6 +76,53 @@ with sync_playwright() as p:
  expect(page.get_by_text('승인 확인 필요',exact=True)).to_be_visible()
  assert '결제 완료' not in page.locator('.kk-result').inner_text()
  page.evaluate("kiosk.home()")
+ page.evaluate("""() => {
+   const card=KioskKit.settings.card;
+   kiosk.open('retake',{months:{id:1},programs:[{id:'course'}],installment:{id:3,title:'3개월'},
+     quote:{items:[{name:'수영 강습', amount:66000,months:1}],total:66000,
+       paymentPlan:{regular:66000,culture:0,vat:6000},paymentMethods:['card','local','seoulPay','zeroPay']}});
+   const {service,ctx}=kiosk.state;
+   ctx.member={name:'검증 회원',id:'TEST',source:'platform'};
+   const pay=service.steps.find(x=>x.field==='payment');
+   if(pay.options(ctx).length!==1) throw new Error('default opt-in');
+   card.localCard=card.seoulPay.enabled=card.zeroPay.enabled=true;
+   ctx.data.quote.paymentMethods=['card','local'];
+   if(pay.options(ctx).length!==2) throw new Error('unavailable voucher');
+   ctx.data.quote.paymentMethods.push('seoulPay');
+   if(pay.options(ctx).some(x=>x.id==='zeroPay')) throw new Error('unavailable ZeroPay');
+   ctx.data.quote.paymentMethods.push('zeroPay');
+   ctx.data.quote.paymentPlan.culture=33000;
+   if(pay.options(ctx).length!==1) throw new Error('culture mismatch');
+   ctx.data.quote.paymentPlan.culture=0;
+   kiosk._goto(service.steps.indexOf(pay));
+ }""")
+ expect(page.locator('.kk-option')).to_have_count(4)
+ snap('regional')
+ page.get_by_text('제로페이',exact=True).tap()
+ page.get_by_text('다음',exact=True).last.tap()
+ expect(page.get_by_text('제로페이 결제 화면을 준비해 주세요',exact=True)).to_be_visible()
+ assert '3개월' not in page.locator('body').inner_text()
+ snap('voucher')
+ page.evaluate("""async () => {
+    const {service,ctx}=kiosk.state;
+    const review=service.steps.find(x=>x.type==='review');
+    for(const id of ['seoulPay','zeroPay','local']) {
+      ctx.data.payment={id};
+      if(!service.steps.find(x=>x.field==='installment').skipIf(ctx)) throw new Error('regional installments');
+      let args;
+      await review.onNext(ctx, {reEnroll:async x=>{args=x;return {}}});
+      if(args.installment || args.payment.id!==id) throw new Error('stale payment');
+      const old=KioskKit.native.call;
+      try {
+        let sent;
+        KioskKit.native.call=async (cmd,x)=>{if(cmd==='platform.retakePay') sent=x;return {}};
+        await ctx.adapter.reEnroll(args);
+        if(sent?.paymentMethod!==id || sent.installment!==0 || sent.expectedTotal!==66000 || 'methodTitle' in sent) throw new Error('method dispatch');
+      } finally {KioskKit.native.call=old;}
+    }
+    kiosk.home();
+ }""")
+ print('Regional method discovery, culture exclusion, mobile review and installment reset OK')
  print('Split amount, VAT, payment warning and partial receipt UI OK')
  print('VCAT retake visibility and keypad navigation OK')
  page.evaluate("periodTest(true,false,21)")
@@ -88,6 +135,32 @@ with sync_playwright() as p:
  expect(menu).to_have_count(0)
  assert set(page.locator('.kk-tile').evaluate_all("els=>els.map(e=>e.dataset.service)")) == {'facility','refund','mcard','parking','comma'}
  print('Automatic five/six menu layout, date banner, offline and closed hours OK')
+ page.evaluate("""() => KioskKit.admin.page(kiosk,{
+    getSettings:async()=>({card:{mode:'niceDll',van:'NICE'}}),
+    saveSettings:async s=>{
+      window.savedCard=structuredClone(s.card);
+      return {ok:true,settings:{card:{cultureTerminalRegistered:true,localTerminalRegistered:true,seoulPay:{paired:true},zeroPay:{paired:true}}}};
+    }, logout:()=>{}
+  }, null, null, 'admin')""")
+ def input_admin(name,val):
+  page.locator('#kka-card-'+name).evaluate("(e,s)=>{e.value=s;e.dispatchEvent(new Event('input',{bubbles:true}))}",val)
+ page.locator('.kka-nav').get_by_text('카드 결제기',exact=True).tap()
+ input_admin('cultureTerminalId','TESTTEST02')
+ page.locator('.kka-nav').get_by_text('지역화폐',exact=True).tap()
+ page.get_by_role('switch',name='지역화폐 카드',exact=True).tap()
+ input_admin('localTerminalId','TESTTEST03')
+ for name in ['서울Pay+','제로페이']:
+  page.get_by_role('switch',name=name,exact=True).tap()
+ for name in ['seoulPay','zeroPay']:
+  input_admin(name+'-merchant','test-point-'+name)
+  input_admin(name+'-key','a'*64)
+ page.locator('.kka-foot').get_by_text('저장',exact=True).tap()
+ expect(page.locator('#kka-card-zeroPay-key')).to_have_value('',timeout=3000)
+ assert page.evaluate("savedCard.cultureTerminalId==='TESTTEST02' && savedCard.localTerminalId==='TESTTEST03' && savedCard.zeroPay.key.length===64 && savedCard.localCard && savedCard.seoulPay.enabled")
+ page.locator('.kka-nav').get_by_text('카드 결제기',exact=True).tap()
+ expect(page.locator('#kka-card-cultureTerminalId')).to_have_value('')
+ expect(page.get_by_role('switch',name='기기 등록 번호 삭제')).to_be_visible()
+ print('Authenticated settings page, masked TID and voucher pairing controls OK')
  start('all')
  snap('floor')
  expect(page.locator('.fg-3d')).to_have_count(1)

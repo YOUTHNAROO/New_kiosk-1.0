@@ -82,6 +82,13 @@ public static class GymusSettings
         c.Card.Van = "NICE";
         c.Card.VatPolicy = "item";
         c.Card.CultureSplit = false;
+        c.Card.LocalCard = c.Card.SeoulPay.Enabled = c.Card.ZeroPay.Enabled = false;
+        if (current.Member.Platform?.CenterId != pf.CenterId || current.Member.Platform.Url != pf.Url || current.Member.Platform.BasePath != pf.BasePath)
+        {
+            c.Card.LocalTerminalId = c.Card.CultureTerminalId = "";
+            c.Card.SeoulPay = new();
+            c.Card.ZeroPay = new() { Port = 8092 };
+        }
         c.Card.TerminalId = "";
         c.Card.VanOther = "";
         (c.Card.ReaderPort, c.Card.ReaderBaud) = Serial("CREDIT_CARD");

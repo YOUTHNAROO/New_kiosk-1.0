@@ -21,8 +21,10 @@
   }
 
   const PAYMENTS = [
-    { id: 'card', icon: 'card', title: '신용·체크카드', desc: '화면 아래 단말기에 카드를 꽂아 주세요' },
-    { id: 'local', icon: 'won', title: '지역화폐 카드', desc: '지역화폐 카드도 단말기에 꽂으면 돼요' },
+    { id: 'card', icon: 'card', title: '신용·체크카드', desc: '결제 안내가 나오면 카드를 넣어 주세요' },
+    { id: 'local', icon: 'won', title: '지역화폐 카드', desc: '실물 카드로 결제해요 · 일시불' },
+    { id: 'seoulPay', icon: 'qr', title: '서울Pay+', desc: '모바일 상품권 · 결제용 QR 또는 바코드' },
+    { id: 'zeroPay', icon: 'qr', title: '제로페이', desc: '모바일 상품권 · 결제용 QR 또는 바코드' },
   ];
   const CHANNELS = [
     { id: 'kakao', icon: 'chat', title: '카카오 알림톡으로 받기', desc: '알림톡의 링크를 누르면 바로 저장돼요' },
@@ -41,8 +43,14 @@
   const showPhoto = () => (S().parking || {}).showImage !== false;
 
   const splitPayment = c => c.data.quote?.paymentPlan?.culture > 0 && c.data.quote.paymentPlan.regular > 0;
-  const payments = () => platformOn() && platformWrite() && ['agent', 'niceVcat', 'niceDll'].includes(S().card.mode) ? PAYMENTS : [];
-  const paidByCard = (c) => !!(c.data.payment && c.data.payment.id !== 'desk' && c.data.quote && c.data.quote.total > 0);
+  const payments = (c) => {
+    const {card} = S(), q = c.data.quote;
+    if (!platformOn() || !platformWrite() || !['agent', 'niceVcat', 'niceDll'].includes(card.mode)) return [];
+    return PAYMENTS.filter(p => q?.paymentMethods?.includes(p.id) && (p.id === 'card' ||
+      (q.paymentPlan?.culture === 0 && card.mode !== 'agent' && (p.id === 'local' ? card.localCard : card[p.id]?.enabled))));
+  };
+  const mayInstall = c => c.data.payment?.id === 'card' && !splitPayment(c) && c.data.quote?.total >= 50000;
+  const needsPayment = (c) => !!(c.data.payment && c.data.payment.id !== 'desk' && c.data.quote && c.data.quote.total > 0);
   /* 서울시 청소년시설 통합플랫폼(기존 짐어스 키오스크와 같은 DB) 연동 */
   const platformOn = () => (S().member || {}).mode === 'platform';
   const platformWrite = () => !!((S().member || {}).platform || {}).write;
@@ -512,14 +520,15 @@
           },
           {
             type: 'choice', id: 'payment', field: 'payment', label: '결제 방법', title: '결제 방법을 골라 주세요',
+            desc: c => '결제 금액 ' + won(c.data.quote.total) + (c.data.quote.paymentPlan?.culture > 0 ? ' · 문화비가 포함되어 카드로만 결제할 수 있어요.' : ''),
             skipIf: (c) => !c.data.quote || c.data.quote.total === 0,
-            options: () => payments(), view: (p) => ({ icon: p.icon, title: p.title, desc: p.desc }),
+            options: payments, view: (p) => ({ icon: p.icon, title: p.title, desc: p.desc }),
             empty: '지금은 키오스크에서 결제할 수 없어요. 1층 안내데스크로 와 주세요.',
           },
           {
             // 할부: 5만 원 이상 카드 결제 (기존 키오스크: 일시불·2–12개월)
             type: 'choice', field: 'installment', label: '할부', layout: 'chips', columns: 4,
-            skipIf: (c) => !c.data.quote || !paidByCard(c) || splitPayment(c) || c.data.quote.total < 50000,
+            skipIf: (c) => !mayInstall(c),
             title: '할부 개월을 골라 주세요', desc: '체크카드·지역화폐는 일시불만 돼요.',
             options: INSTALLMENTS,
           },
@@ -530,19 +539,21 @@
               return [['이름', c.member.name],
                 ...q.items.map((x) => [x.name, `${x.months}개월 · ${won(x.amount)}`]),
                 q.items.some((x) => x.discount || x.addDiscount) ? ['할인', won(q.items.reduce((s, x) => s + (x.discount || 0) + (x.addDiscount || 0), 0))] : null,
-                c.data.payment ? ['결제 방법', c.data.payment.title + (!splitPayment(c) && c.data.installment && c.data.installment.id > 1 ? ` · ${c.data.installment.title}` : '')] : null,
+                c.data.payment ? ['결제 방법', c.data.payment.title + (mayInstall(c) && c.data.installment && c.data.installment.id > 1 ? ` · ${c.data.installment.title}` : '')] : null,
                 splitPayment(c) ? ['일반 결제', won(q.paymentPlan.regular)] : null,
                 q.paymentPlan?.culture > 0 ? ['문화비 결제', won(q.paymentPlan.culture)] : null,
                 q.paymentPlan?.vat > 0 ? ['포함된 부가세', won(q.paymentPlan.vat)] : null,
                 ['수강료', won(q.total), { total: true }]];
             },
-            notice: (c) => splitPayment(c) ? { title: '카드 승인이 두 번 진행돼요', items: ['일반 금액과 문화비를 각각 일시불로 결제합니다. 두 번째 승인까지 단말기 안내를 따라 주세요.', '두 번째 결제가 거절되면 첫 번째 승인 취소를 요청합니다. 결과가 불확실하면 직원이 확인합니다.'] } : ({ title: '접수 안내', items: [enrollCheck().visible ? '통합플랫폼 재접수 매월 ' + enrollCheck().startDay + '일–' + enrollCheck().endDay + '일' : '접수 일정을 다시 확인해 주세요.', `접수 가능 시간 ${ENROLL.hours}`, '공휴일 일정에 따라 신청일이 바뀔 수 있어요.', '할인(감면)은 등록된 회원 정보로 적용돼요. 새로 받을 할인은 1층 안내데스크에서 확인해 주세요.'] }),
-            nextLabel: (c) => (paidByCard(c) ? splitPayment(c) ? '두 건 결제하고 신청' : '결제하고 신청' : '신청하기'),
-            busyLabel: (c) => (paidByCard(c) ? '단말기에 카드를 꽂아 주세요' : '신청하는 중'),
+            notice: (c) => ['seoulPay','zeroPay'].includes(c.data.payment?.id)
+              ? { title: c.data.payment.title + ' 결제 화면을 준비해 주세요', items: ['상품권 앱에서 결제용 QR 또는 바코드를 여세요.', '아래 버튼을 누른 뒤 결제 단말기의 스캐너에 보여 주세요.'] }
+              : splitPayment(c) ? { title: '카드 승인이 두 번 진행돼요', items: ['일반 금액과 문화비를 각각 일시불로 결제합니다. 두 번째 승인까지 단말기 안내를 따라 주세요.', '두 번째 결제가 거절되면 첫 번째 승인 취소를 요청합니다. 결과가 불확실하면 직원이 확인합니다.'] } : ({ title: '접수 안내', items: [enrollCheck().visible ? '통합플랫폼 재접수 매월 ' + enrollCheck().startDay + '일–' + enrollCheck().endDay + '일' : '접수 일정을 다시 확인해 주세요.', `접수 가능 시간 ${ENROLL.hours}`, '공휴일 일정에 따라 신청일이 바뀔 수 있어요.', '할인(감면)은 등록된 회원 정보로 적용돼요. 새로 받을 할인은 1층 안내데스크에서 확인해 주세요.'] }),
+            nextLabel: (c) => (needsPayment(c) ? splitPayment(c) ? '두 건 결제하고 신청' : '결제하고 신청' : '신청하기'),
+            busyLabel: (c) => ['seoulPay','zeroPay'].includes(c.data.payment?.id) ? '상품권 결제 단말기에 연결하고 있어요' : (needsPayment(c) ? '단말기에 카드를 꽂아 주세요' : '신청하는 중'),
             onNext: async (c, a) => {
               const status = enrollCheck(); if (!status.open) throw new Error(status.message);
               c.data.receipt = await a.reEnroll({ member: c.member, programs: c.data.programs, months: c.data.months.id, quote: c.data.quote,
-                payment: c.data.payment, installment: !splitPayment(c) && c.data.installment ? c.data.installment.id : 0 });
+                payment: c.data.payment, installment: mayInstall(c) && c.data.installment ? c.data.installment.id : 0 });
             },
           },
           {
