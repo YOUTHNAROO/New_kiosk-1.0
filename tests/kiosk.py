@@ -83,7 +83,7 @@ with sync_playwright() as p:
      KioskKit.native.call = async cmd => {
        if(cmd !== 'platform.info') return {};
        if(visible === null) throw new Error('offline');
-       return {retake:{visible,open,startDay,endDay:25,validSeconds:limit},holiday:false,serverTime:'2026-10-21T12:00:00',notices:[]};
+       return {retake:{visible,open,startDay,endDay:25,validSeconds:limit},serverTime:'2026-10-21T12:00:00',notices:[]};
      };
      KioskRuntime.apply({platformConfigured:true,member:{mode:'platform',platform:{write:true}},card:{mode:card}});
    };

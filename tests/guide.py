@@ -14,6 +14,7 @@ with sync_playwright() as pw:
  device='/api/kiosk/room-guide'
  hdr={'X-Device-Key':os.environ['Kiosk__DeviceKey']}
  assert a.get(url).status==a.get(device).status==401
+ assert a.put('/api/room-sources',data={}).status==401
  secret=os.environ['Kiosk__AdminPassword']
  password=os.environ['KIOSK_TEST_NEXT']
  if not a.post('/api/auth/login',data={'password':password}).ok:
@@ -21,6 +22,12 @@ with sync_playwright() as pw:
   assert a.post('/api/auth/password',data={'current':secret,'next':password}).ok
  assert a.post('/api/kiosk/heartbeat',headers=hdr,data={'kioskId':'GUIDE','screen':'home','name':'안내 기기'}).ok
  p.goto('/#/spaces')
+ p.get_by_role('button',name='자동 연동 설정').click()
+ expect(p.get_by_label('조회 키',exact=True)).to_have_attribute('type','password')
+ p.get_by_label('조회 키',exact=True).fill('short')
+ p.get_by_role('button',name='연결 설정 저장').click()
+ expect(p.locator('.form-error').last).to_contain_text('조회 키')
+ p.get_by_role('button',name='취소',exact=True).click()
  name='1F 청소년자유공간(콤마)'
  row=p.get_by_role('article',name=name,exact=True)
  row.get_by_text('운영 정보',exact=True).click()
@@ -38,6 +45,8 @@ with sync_playwright() as pw:
  p.get_by_role('button',name='운영 정보 저장').click()
  expect(row).to_contain_text('오늘 일정 1건')
  p.wait_for_timeout(450)
+ p.evaluate('window.scrollTo(0,0)')
+ p.locator('.toast').first.wait_for(state='hidden',timeout=6000)
  p.screenshot(path=out/'spaces-admin.png',full_page=False)
  p.get_by_text('길찾기 설정',exact=True).click()
  p.get_by_label('모바일 지도 HTTPS 주소').fill('https://example.org/guide/')
@@ -126,6 +135,29 @@ with sync_playwright() as pw:
  tap('청소년자유공간(콤마) 상세 정보')
  assert screen.locator('.fg-photo-dialog').evaluate('el=>el.scrollHeight<=el.clientHeight+1 && el.getBoundingClientRect().bottom<=innerHeight && [...el.querySelectorAll("button:enabled")].every(b=>b.scrollWidth<=b.clientWidth+1)')
  screen.keyboard.press('Escape')
+ # Public v2 results only, no manually registered room or legacy slot fetch.
+ today=saved['sync']['date']
+ imported={'v2-1F-9':{'parts':2,'complete':True,'events':[
+    {'date':today,'start':'13:00','end':'15:00','type':'booked','title':'코딩','part':'콤마 스튜디오'}]}}
+ auto=dict(saved,rooms={},automatic=imported,sync=dict(saved['sync'],state='ready',count=23))
+ assert catalog['sync'].get('revision') is None
+ p.set_viewport_size({'width':1440,'height':1024})
+ p.route('**/api/room-guide',lambda route:route.fulfill(json=auto))
+ p.goto('/#/spaces')
+ expect(row).to_contain_text('오늘 일정 1건')
+ expect(p.locator('.space-sync')).to_contain_text('23 / 23곳 연결')
+ row.get_by_text('운영 정보',exact=True).click()
+ expect(p.locator('form').last).to_contain_text('콤마 스튜디오 · 코딩')
+ expect(p.get_by_label('예약실 ID')).to_have_count(0)
+ expect(p.get_by_text('일정 추가',exact=True)).to_have_count(0)
+ screen.evaluate('data=>{guideData.rooms={};guideData.automatic=data}',imported)
+ screen.get_by_role('button',name='처음으로',exact=True).first.tap()
+ screen.locator('.kk-tile[data-service=facility]').tap()
+ expect(screen.locator('[data-room-state="v2-1F-9"]')).to_have_text('일부 예약 중')
+ tap('오늘의 공간 일정')
+ expect(screen.locator('.fg-today')).to_contain_text('콤마 스튜디오 · 코딩')
+ expect(screen.locator('.fg-today')).not_to_contain_text('청소년 창작 활동')
+ print('Automatic schedule without profiles and read-only admin preview OK')
  assert not errors,errors
  print('Live room status, schedule, approved step-free path, QR handoff and mobile route OK')
  b.close()

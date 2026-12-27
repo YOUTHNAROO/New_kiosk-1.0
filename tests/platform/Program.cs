@@ -39,9 +39,7 @@ await Days("20261024090000", true, true);
 await Days("20261024180000", true, false);
 await Days("20261025100000", true, false);
 await Days("20261026000000", false, false);
-api.Holiday = 1;
-await Days("20261020110000", true, false);
-api.Holiday = 0;
+Check(api.Count("center_holiday_check") == 0, "no Gymus closure lookup");
 api.From = 26; api.To = 7;
 await Days("20261102100000", true, true);
 await Days("20261110100000", false, false);
@@ -90,7 +88,7 @@ api.Fault = "";
 api.Calls.Clear();
 var done = await Register();
 Check((bool?)done["saved"] == true && (bool?)done["printed"] == true && prints == 1, "confirmed only");
-Check(string.Join(",", api.Calls) == "repayment_member_valid_list,repayment_recalc,repayment_term,center_holiday_check,date_time,trs_no,Insert_Save_Data_Multi,trs_no,trs_no,approval_insert,Update_Save_Data,company_info,CF_Receipt_Print", "payment order");
+Check(string.Join(",", api.Calls) == "repayment_member_valid_list,repayment_recalc,repayment_term,date_time,trs_no,Insert_Save_Data_Multi,trs_no,trs_no,approval_insert,Update_Save_Data,company_info,CF_Receipt_Print", "payment order");
 api.Calls.Clear();
 var found = await platform.FindAsync("C", null, null, "MEMBER_REG", ct);
 Check((string?)found?["id"] == "M" && string.Join(",", api.Calls) == "membercard_info,member_info", "card lookup");
@@ -386,7 +384,7 @@ Check((bool?)(await Regional(method, one))["reconcile"] == true, "missing platfo
 Console.WriteLine("Regional eligibility, signed voucher, cancellation, no card posting or retries, receipt reconciliation OK");
 api.Fault = "wrongCenter";
 await Reject(() => new YouthPlatform(config).RetakeListAsync("M", ct));
-Console.WriteLine("Platform periods, closing times, holiday, polling, quote validation, write gate, approval, receipt, member, entry and refund order OK");
+Console.WriteLine("Platform periods, closing times, polling, quote validation, write gate, approval, receipt, member, entry and refund order OK");
 
 const string ini = """
 [SERVER]
@@ -543,7 +541,7 @@ sealed class Handler : HttpMessageHandler
     public string Deal = "TESTA";
     public string VoucherNumber = "A1";
     public string SlipFault = "";
-    public int From = 20, To = 25, Holiday;
+    public int From = 20, To = 25;
     public string Time = "", Fault = "";
     public List<string> Calls = [];
     public int Count(string name) => Calls.Count(x => x == name);
@@ -563,7 +561,6 @@ sealed class Handler : HttpMessageHandler
             "freespace_get_product" => new { Item_Name = "Test", Sales_Division = "D", Event_Code = "E" },
             "wf_freespace_enter_insert" => new { Enter_No = Fault == "entry" ? "" : "1" },
             "repayment_term" => new { Rerequisition_start_day = From.ToString("00"), Rerequisition_end_day = To.ToString("00") },
-            "center_holiday_check" => new { cnt = Holiday.ToString() },
             "date_time" => new { TO_DATE = Time },
             "system_setting" => new { Van_Gubun = Fault == "wrongVan" ? "00" : "04", Terminal_ID1 = "TESTTEST01", Deduct_Use_Yn = "Y", Terminal_Culture = Special },
             "repayment_member_valid_list" => new { Vat_Yn = "Y", Sales_Code = "S", Trs_No = "T", Trs_Seq = "1", Unit_Price = "12000", Month_Qty = "01", Start_Date = "20261101", End_Date = "20261130" },

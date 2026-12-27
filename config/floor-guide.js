@@ -821,18 +821,18 @@
           const scroll = body.scrollTop;
           fill(body,[
             h('p',null,time.date+' · '+(info.fresh() ? '일정을 누르면 공간 정보가 열립니다.' : '실시간 일정을 확인할 수 없습니다.')),
-            missing ? h('p',null,'일부 예약 정보는 안내데스크에서 확인해 주세요.') : null,
+            missing ? h('p',null,'일부 운영 정보를 받지 못했어요. 안내데스크에서 확인해 주세요.') : null,
             ...rows.map(({r,event:e})=>{
               const active = e.start<=time.time && time.time<e.end;
               return button(roomLabel(f,r)+' '+e.start+' '+e.title,()=>{
                 closeDialog(false);
                 showPhoto(trigger,r,f,roomPhoto(r));
-              },{class:'fg-time','data-active':String(active),'data-slot':r.photoKey+'-'+e.start},
+              },{class:'fg-time','data-active':String(active),'data-slot':r.photoKey+'-'+e.start+'-'+(e.part || '')},
               h('time',null,e.start+' – '+e.end),
               h('span',null,h('small',null,roomLabel(f,r)),e.title),
-              h('b',null,active?'진행 중':time.time<e.start?'예정':'종료'),icon('next'));
+              h('b',null,guide.progress(e,time.time)),icon('next'));
             }),
-            !rows.length && info.fresh() ? h('p',null,'이 층에 등록된 오늘 일정이 없습니다.') : null,
+            !rows.length && info.fresh() && !missing ? h('p',null,'이 층에 등록된 오늘 일정이 없습니다.') : null,
           ]);
           if (focus) (body.querySelector('[data-slot="'+focus+'"]') ||
             body.closest('[role=dialog]')?.querySelector('.kk-btn'))?.focus({preventScroll:true});

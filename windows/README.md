@@ -206,15 +206,15 @@ dotnet run -- --dev
 |---|---|
 | 로그인 | `POST login/p` `{ api_key, user_mac, user_ip }` → `ResultData[0].Token` (이후 `Authorization: Bearer` — 로그에 없어 업체 확인 필요) |
 | 회원 확인 | 카드 `membercard_info` → `member_info` · 휴대폰 `member_search_phone`(콤마는 `freespace_member_search_phone`, 여러 명이면 이름 고르기) → `member_info` · 회원번호 `member_info` |
-| 재수강 | `repayment_member_valid_list` → (개월 수) `repayment_recalc` → 기간·휴관·서버 시각 재확인 → `trs_no`(T) → `Insert_Save_Data_Multi` → 카드 승인 → `trs_no`(CARD·PA) → `approval_insert` → `Update_Save_Data`(강좌마다) → `CF_Receipt_Print`(영수증). 결제가 안 되면 `jjim_cancel`·`kiosk_member_cancel` |
+| 재수강 | `repayment_member_valid_list` → (개월 수) `repayment_recalc` → 기간·서버 시각 재확인 → `trs_no`(T) → `Insert_Save_Data_Multi` → 카드 승인 → `trs_no`(CARD·PA) → `approval_insert` → `Update_Save_Data`(강좌마다) → `CF_Receipt_Print`(영수증). 결제가 안 되면 `jjim_cancel`·`kiosk_member_cancel` |
 | 환불 신청 | `Member_Current_List` · `Refund_Reason_List` · `common_code_list?as_common_code=H26`(은행) → `refund_request_save_data` |
 | 자유공간 입장 | `freespace_get_product` → `trs_no` → `wf_day_save_insert_new_v2`(0원) → `Update_Save_Data`(U1) → `wf_freespace_enter_insert` → `Enter_No` |
-| 처음 화면 | 공지 `search_notice`는 30초마다 확인합니다. `repayment_term`·`center_holiday_check`·`date_time`은 3분마다 또는 날짜 변경 시 갱신하고 결제 직전에 다시 확인합니다. `system_setting`은 연결 후 조회합니다. |
+| 처음 화면 | 공지 `search_notice`는 30초마다 확인합니다. `repayment_term`·`date_time`은 3분마다 또는 날짜 변경 시 갱신하고 결제 직전에 다시 확인합니다. `system_setting`은 연결 후 조회합니다. |
 
 - **플랫폼에 저장**(`write`)을 끄면 읽기만 해요(회원·강좌·금액·공지). 재수강은 안내데스크로 연결해요. 저장 요청의 형식(폼 전송, 상수 `D1`·`U1`·`001` 등)은 기존 실행 파일과 로그에서 확인한 것이라, **운영 DB에 켜기 전에 업체(짐어스)와 확인**해 주세요. `postJson: true`로 바꾸면 폼 대신 JSON으로 보내요.
 - 엔지니어 설정의 **회원 시스템 연결 확인**은 로그인과 읽기(`center/name`·`system_setting`)만 해요.
 - 금액은 화면이 보낸 값을 쓰지 않고 결제 직전에 `repayment_recalc`로 다시 계산한 금액으로 결제해요.
-- 승인 후 거래 일련번호 발급이나 등록 확정에 실패하면 저장 미확인으로 표시합니다. 다시 결제하기 전에 거래번호로 승인과 등록 상태를 확인하세요. [1.6.0 연동 및 검수](../docs/통합플랫폼-연동.md)
+- 승인 후 거래 일련번호 발급이나 등록 확정에 실패하면 저장 미확인으로 표시합니다. 다시 결제하기 전에 거래번호로 승인과 등록 상태를 확인하세요. [1.6.1 연동 및 검수](../docs/통합플랫폼-연동.md)
 - 플랫폼이 `member_info` 응답에 SQL 문을 함께 보내는데, 앱은 그 값을 버려요. 주소는 `http`(암호화 안 됨)라 센터 내부망에서만 쓰는 것을 권해요.
 
 ### 7-4. 시리얼(COM) 기기 — 기존 키오스크와 같은 연결

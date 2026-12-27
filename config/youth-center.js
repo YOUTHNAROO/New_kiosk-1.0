@@ -8,7 +8,7 @@
   const hhmm = (d) => `${pad2(d.getHours())}:${pad2(d.getMinutes())}`;
   const won = (n) => (n === 0 ? '무료' : n.toLocaleString('ko-KR') + '원');
 
-  // 날짜·휴관·시간은 Windows 앱이 플랫폼 시각과 재접수 일정으로 계산한다.
+  // 날짜·시간은 Windows 앱이 플랫폼 시각과 재접수 일정으로 계산한다.
   const ENROLL = { hours: '월–금 07:00–20:00 · 토 09:00–18:00' };
   function enrollCheck() {
     const info = global.KioskKit.platformInfo;
@@ -16,8 +16,8 @@
     if (!t || !(performance.now() < info.expiresAt) || !t.visible) {
       return { visible: false, open: false, message: '재접수 일정을 확인할 수 없거나 기간이 지났어요. 안내데스크에 문의해 주세요.' };
     }
-    const open = t.open === true && !info.holiday;
-    return { ...t, open, message: info.holiday ? '오늘은 휴관일이에요.' : open ? '' : '접수 시간은 ' + ENROLL.hours + '예요.' };
+    const open = t.open === true;
+    return { ...t, open, message: open ? '' : '접수 시간은 ' + ENROLL.hours + '예요.' };
   }
 
   const PAYMENTS = [

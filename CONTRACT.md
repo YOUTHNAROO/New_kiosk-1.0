@@ -144,7 +144,10 @@
 - 관리자는 `GET /api/room-guide`로 `version, mobileUrl, liftOut, rooms`를 조회합니다. `PUT /api/room-guide`로 현재 버전과 공개 지도 주소, 운행 중지 여부를 저장합니다. 동시 수정 시 409를 반환합니다.
 - `PUT /api/room-guide/{id}`는 공간 사진과 동일한 도면 ID, 현재 `version`과 `room`을 받습니다. EPS와 비상구는 제외됩니다. `action=reset`은 해당 정보를 제거합니다. `room`은 `summary, equipment, capacity, open, close, status, bookingId, events, approved`입니다. 운영 상태는 `auto, busy, maintenance, closed` 중 하나입니다.
 - 일정은 날짜(yyyy-MM-dd), 시작·종료(HH:mm), 제목과 유형을 `date, start, end, title, type`에 저장합니다. 유형은 `class, rental, event, maintenance, closed` 중 하나입니다. 한 공간에 최대 120건을 저장하며 구간의 끝은 포함하지 않습니다. `approved`는 `도면버전/층/x/y` 형태의 현장 확인 출발점 목록입니다.
-- 기기 인증이 필요한 `GET /api/kiosk/room-guide`를 Windows의 `roomGuide.get`에서 호출합니다. 서버 시각 `now`와 한국 시간 기준 당일 일정만 전달합니다. 연결된 예약실은 기존 `rooms.slots`를 읽습니다. 공개 UI에는 시간과 예약 여부만 사용합니다.
+- 기기 인증이 필요한 `GET /api/kiosk/room-guide`를 Windows의 `roomGuide.get`에서 호출합니다. 서버 시각 `now`와 한국 시간 기준 당일 일정만 전달합니다. 자동 연동 대상 밖에서 기존 예약실 ID를 지정한 경우에만 `rooms.slots`를 읽습니다.
+- 콘솔과 기기 GET 응답의 `sync`에는 `state, date, checkedAt, count, total`이 있습니다. 상태 값은 `off, ready, partial, key, offline, format`입니다. 관리자에게만 연결 설정 변경용 `revision`을 보냅니다. `automatic[도면ID]`는 `complete, parts, events`를 제공합니다. 자동 일정은 저장 요청에 복사하지 않습니다.
+- 관리자는 HTTPS 또는 서버 로컬에서 `PUT /api/room-sources`에 `revision, key`를 보내 조회 연결을 검증하고 저장합니다. 해제할 때는 `revision, action=disconnect`를 보냅니다. 갱신 충돌은 409이며 키는 응답에 포함하지 않습니다.
+- 관리 서버만 [Open Schedule API](https://github.com/YOUTHNAROO/Open_Schedule/blob/v2/supabase/functions/kiosk-api/index.ts)의 `GET /v1/schedule?date=yyyy-MM-dd`에 조회 키를 사용합니다. 응답을 층·공간별로 대조하고 한국 날짜와 연속된 13개 시간 구간을 검증합니다. 완료된 시간표만 이용 가능으로 판단합니다. 공개 분류, 시간, 공간 외의 원본 필드는 전달하지 않습니다. [v2 직원 승인](https://github.com/YOUTHNAROO/Open_Schedule/blob/v2/supabase/migration_staff_schedule.sql)은 운영 예약표를 통해 반영합니다.
 - 공개용 정적 지도는 `#도면버전/층/x/y/공간ID/이동수단`을 해석합니다. 이동수단은 `lift, stairs, accessible` 중 하나입니다. 같은 버전의 보행 그래프로 경로를 다시 계산하고 잘못된 출발점, EPS와 출구, 불완전한 무장애 경로는 거부합니다. QR에 운영자 인증이나 거래 데이터는 없습니다.
 
 ## 3. 키오스크 → 서버
@@ -154,7 +157,7 @@
 ```json
 {
   "kioskId": "KIOSK-01", "name": "1층 로비 키오스크", "location": "1층 로비",
-  "appVersion": "1.6.0", "webVersion": "bundled",
+  "appVersion": "1.6.1", "webVersion": "bundled",
   "screen": "home", "uptimeSec": 3600, "updateStatus": null,
   "devices": { "printer": "ok", "card": "off", "signature": "off", "parking": "off" },
   "settings": { "...KioskSettings, 비밀값은 빈 문자열": "" }

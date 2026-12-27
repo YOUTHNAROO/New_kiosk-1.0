@@ -197,14 +197,13 @@
       this._replay();
       this.emit('screen', { screen: 'home' });
     }
-    /** 처음 화면 안내 — 통합플랫폼 공지사항·휴관일 (setNotices) */
+    /** 처음 화면 안내 — 통합플랫폼 공지사항 (setNotices) */
     _homeNotice() {
       clearInterval(this._noticeTimer);
       const n = this._notices || {};
       const list = (n.list || []).filter(Boolean);
-      if (!KK.ui || (!n.holiday && !list.length)) return null;
+      if (!KK.ui || !list.length) return null;
       const gap = (el) => { el.style.marginBottom = '24px'; return el; };
-      if (n.holiday) return gap(KK.ui.notice({ tone: 'warn', title: '오늘은 휴관일이에요', text: list[0] || '이용 안내는 1층 안내데스크에 문의해 주세요.' }));
       let i = 0;
       const el = gap(KK.ui.notice({ title: list.length > 1 ? `공지사항 1/${list.length}` : '공지사항', text: list[0] }));
       if (list.length > 1) {
@@ -217,11 +216,11 @@
       }
       return el;
     }
-    /** 공지사항·휴관일 바꾸기 — 처음 화면이면 다시 그림 */
-    setNotices(list, holiday, retakeState) {
+    /** 공지사항 바꾸기 — 처음 화면이면 다시 그림 */
+    setNotices(list, retakeState) {
       const ads = this._retakeAdState();
       if (ads !== this._adState && this.opts.ads?.some(ad => ad.action === 'retake')) this.setAds(this.opts.ads);
-      const next = { retakeState, list: (list || []).slice(0, 10), holiday: !!holiday };
+      const next = { retakeState, list: (list || []).slice(0, 10) };
       if (JSON.stringify(next) === JSON.stringify(this._notices || {})) return;
       this._notices = next;
       if (this.state.screen === 'home') this.home();

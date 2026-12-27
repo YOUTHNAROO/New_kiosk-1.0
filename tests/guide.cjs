@@ -40,6 +40,30 @@ assert.equal(state('13:30',opts,null),'예약 확인 필요');
 const plan = guide.describe({...p,...opts},{date,time:'12:30'},live,true,false);
 assert.equal(plan.timeline.length,4);
 assert.equal(plan.timeline[2].end,'13:00');
+const linked = {
+  rooms:{a:{...p,bookingId:'legacy',status:'busy'}}, sync:{date},
+  automatic:{a:{parts:1,complete:true,events:[
+    {date,start:'09:00',end:'10:00',type:'class',title:'피아노'},
+    {date,start:'10:00',end:'11:00',type:'blocked',title:'이용 제한'},
+    {date,start:'11:00',end:'12:00',type:'pending',title:'승인 대기'},
+    {date,start:'12:00',end:'13:00',type:'closed',title:'휴관'},
+    {date,start:'13:00',end:'14:00',type:'booked',title:'농구'},
+  ]}},
+};
+const auto = (time,day=date) => guide.describe(guide.profile(linked,'a'),{date:day,time},live,true,false);
+for (const [time,expected] of Object.entries({'08:51':'운영 시간 외','09:00':'수업 중','10:00':'이용 제한',
+  '11:00':'승인 대기','12:01':'휴관','13:10':'예약 중','14:00':'이용 가능','22:00':'운영 시간 외'}))
+  assert.equal(auto(time).status,expected);
+assert.equal(auto('10:00').timeline.length,5);
+assert.equal(auto('14:00','2026-05-06').status,'확인 필요');
+delete linked.rooms.a;
+assert.equal(auto('09:30').status,'수업 중');
+linked.automatic.a.parts=2;
+assert.equal(auto('13:30').status,'일부 예약 중');
+linked.automatic.a.complete=false;
+assert.equal(auto('14:00').status,'확인 필요');
+linked.rooms.a={status:'maintenance'};
+assert.equal(auto('14:00').status,'점검 중');
 const floors = NarooMap.configuredFloors(), here = NarooMap.defaults();
 let checked=0;
 for (const to of floors) for (const r of to.rooms) {

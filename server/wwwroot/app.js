@@ -2208,8 +2208,35 @@ async function pageSpaces(main, ctx) {
   const count = h('strong',{role:'status'});
   const rows = h('div',{class:'card space-list'});
   const banner = h('div',{class:'space-summary'});
+  const sources = h('section',{class:'card space-sync','aria-label':'자동 연동 상태'});
+  const stateLabel = {off:'조회 키 미등록',key:'조회 키 확인 필요',offline:'연결 끊김',format:'시간표 형식 확인 필요'};
+  let generation=0, online=true;
+  function connect() {
+    const { revision, state } = data.sync;
+    const key = input({type:'password',maxlength:256,autocomplete:'new-password',spellcheck:'false'});
+    const remove = switchBox('현재 연결 해제',false);
+    remove.input.onchange=()=>{ key.disabled=remove.input.checked; key.value=''; };
+    formDialog({title:'공간예약시스템 연결',desc:'한 번 연결하면 모든 키오스크에 시간표와 이용 상태가 적용됩니다.',
+      body:[
+        h('p',null,'공간예약시스템 관리자 화면의 API · 웹훅에서 키오스크용 조회 권한(read)만 선택해 키를 발급하세요.'),
+        field(state==='off'?'조회 키':'새 조회 키',key,{hint:'관리 서버 PC의 localhost 또는 HTTPS에서 등록하세요. 저장한 키는 다시 표시되지 않습니다.'}),
+        state!=='off'?remove.el:null,
+        h('p',{class:'hint'},'Open Schedule에 등록된 공간별 휴일과 이용 제한이 함께 반영됩니다.')],
+      submitText:'연결 설정 저장',
+      onClose:()=>{key.value='';},
+      onSubmit:async()=>{
+        const disconnect=remove.input.checked;
+        if (!disconnect && !key.value.trim()) throw new Error('조회 키를 입력하세요.');
+        await api('PUT','/api/room-sources',disconnect?{revision,action:'disconnect'}:{revision,key:key.value.trim()});
+        key.value='';
+        await ctx.refresh();
+        toast(disconnect?'공간예약시스템 연결을 해제했습니다.':'오늘 시간표를 연결했습니다.');
+      }});
+  }
   async function save(path, body) {
-    data = await api('PUT',url+path,body);
+    const saved = await api('PUT',url+path,body);
+    generation++;
+    data = {...data,...saved};
     if (ctx.alive()) { draw(); toast('공간 운영 정보를 저장했습니다.'); }
   }
   function settings() {
@@ -2225,11 +2252,14 @@ async function pageSpaces(main, ctx) {
   function edit({f,r,id,label}) {
     const version = data.version;
     const p = data.rooms[id] || {};
+    const linked = data.automatic?.[id];
+    const current = guide.profile(data,id);
+    const today = guide.describe(current,guide.clock(serverNow()),null,online,false);
     const summary = input({maxlength:100,value:p.summary,placeholder:'공개할 이용 방법 및 안내'});
     const equipment = input({maxlength:80,value:p.equipment,placeholder:'보유 시설과 기자재'});
     const capacity = input({type:'number',min:1,max:9999,value:p.capacity || ''});
     const open = input({type:'time',value:p.open}), close = input({type:'time',value:p.close});
-    const status = select([['auto','일정과 운영 시간에 따라 자동'],['busy','이용 중'],['maintenance','점검 중'],['closed','이용 중지']],p.status || 'auto');
+    const status = select([['auto','일정과 운영 시간에 따라 자동'],...(linked?[]:[['busy','이용 중']]),['maintenance','점검 중'],['closed','이용 중지']],current?.status || 'auto');
     const booking = input({value:p.bookingId,maxlength:64,pattern:'[a-zA-Z0-9_\\-]+'});
     const schedule = h('div',{class:'space-events'});
     const items = new Map();
@@ -2245,7 +2275,7 @@ async function pageSpaces(main, ctx) {
       schedule.append(line);
       if (!e.date) date.focus();
     }
-    (p.events || []).forEach(append);
+    if (!linked) (p.events || []).forEach(append);
     const choices = new Map();
     for (const device of devices) {
       const here = window.NarooMap.settings(device.settings?.wayfinding);
@@ -2261,50 +2291,81 @@ async function pageSpaces(main, ctx) {
         h('details',null,h('summary',null,name+' 경로 보기'),preview),
         h('label',null,check,' '+name+' 출발 경로 현장 확인 완료'))});
     }
-    formDialog({title:label,desc:'저장한 정보와 공개 일정은 모든 기기에 적용됩니다.',size:'dlg-lg',
+    formDialog({title:label,desc:linked?'시간표와 이용 상태는 자동으로 갱신됩니다. 점검이나 이용 중지만 별도로 지정할 수 있습니다.':'저장한 공간 정보는 모든 기기에 적용됩니다.',size:'dlg-lg',
       body:[
         h('div',{class:'grid2'},field('운영 상태',status),field('수용 인원',capacity),
-          field('매일 운영 시작',open),field('매일 운영 종료',close),
-          field('공간 설명',summary,{span:true}),field('보유 시설',equipment),
-          field('예약실 ID',booking,{hint:'기존 활동실 예약 시스템과 연결할 때만 입력하세요.'})),
-        h('div',{class:'dlg-group'},h('h3',null,'공개 일정'),btn('일정 추가',{icon:'plus',size:'sm',onClick:()=>append()})),
-        h('p',{class:'hint'},'한국 시간 기준입니다. 방문객이 볼 수 있는 프로그램명만 입력하고 개인 이름이나 연락처는 제외하세요.'),schedule,
+          linked?null:[field('매일 운영 시작',open),field('매일 운영 종료',close)],
+          field('공간 설명',summary,{span:true}),field('보유 시설',equipment,{span:!!linked}),
+          linked?null:field('예약실 ID',booking,{hint:'기존 활동실 예약 시스템과 연결할 때만 입력하세요.'})),
+        linked ? [
+          h('div',{class:'dlg-group'},h('h3',null,'오늘 일정'),pill('자동 연동','primary',false)),
+          today.missing || !online ? h('p',null,'일부 운영 정보를 확인할 수 없습니다.') : null,
+          today.timeline.map(e=>h('p',null,e.start+' – '+e.end+'　'+e.title)),
+          !today.missing && online && !today.timeline.length ? h('p',null,'오늘 일정이 없습니다.') : null
+        ] : [h('div',{class:'dlg-group'},h('h3',null,'공개 일정'),btn('일정 추가',{icon:'plus',size:'sm',onClick:()=>append()})),
+        h('p',{class:'hint'},'한국 시간 기준입니다. 방문객이 볼 수 있는 프로그램명만 입력하고 개인 이름이나 연락처는 제외하세요.'),schedule],
         h('div',{class:'dlg-group'},h('h3',null,'무장애 길찾기')),
         h('p',{class:'hint'},'각 경로를 열어 문턱, 통로 폭, 경사, 엘리베이터를 현장에서 확인한 뒤 출발 위치별로 체크하세요. 확인을 취소하려면 체크를 해제하세요.'),
         choices.size ? [...choices.values()].map(c=>c.el) : h('p',{class:'hint'},'확인할 수 있는 키오스크 출발 경로가 없습니다.')],
       submitText:'운영 정보 저장',onSubmit:()=>save('/'+id,{version,room:{
         summary:summary.value.trim(),equipment:equipment.value.trim(),capacity:Number(capacity.value),
         open:open.value,close:close.value,status:status.value,bookingId:booking.value.trim(),
-        events:[...items.values()].map(fn=>fn()),approved:[...choices].filter(([,c])=>c.check.checked).map(([k])=>k)
+        events:linked?(p.events || []):[...items.values()].map(fn=>fn()),approved:[...choices].filter(([,c])=>c.check.checked).map(([k])=>k)
       }})});
   }
   function draw() {
-    const today = guide.clock();
+    const today = guide.clock(serverNow());
+    const sync = data.sync;
+    const active = sync.state === 'ready' || sync.state === 'partial';
+    const stamp = guide.clock(Date.parse(sync.checkedAt)).time;
+    sources.replaceChildren(
+      h('div',null,h('strong',null,'공간예약시스템'),
+        pill(!online?'새로고침 필요':active?sync.count+' / '+sync.total+'곳 연결':stateLabel[sync.state],
+          online && sync.state==='ready'?'success':'warn',false),
+        h('small',null,!online?'관리 서버에 다시 연결해 주세요.':active?'정규 수업 · 예약 · 이용 제한　'+stamp+' 조회':
+          sync.state==='off'?'조회 키 하나로 전체 공간의 일정을 불러옵니다.':'연결을 확인하세요. 30초 후 다시 조회합니다.')),
+      h('div',null,h('strong',null,'Open Schedule'),pill('읽기 전용','primary',false),
+        h('small',null,'정규 시간표와 담당자가 승인한 예약을 반영합니다.')),
+      btn(sync.state==='off'?'자동 연동 설정':'연결 관리',{onClick:connect,icon:'settings'}));
     const hits = rooms.filter(r=>(!floor.value || r.f.id===floor.value) && r.label.includes(query.value.trim()));
     count.textContent = hits.length+'곳';
     banner.replaceChildren(h('strong',null,today.date+' · 한국 시간'),pill(data.mobileUrl?'모바일 지도 연결':'QR 경로 요약','primary',false),
       pill(data.liftOut?'엘리베이터 운행 중지':'엘리베이터 운행 설정',data.liftOut?'warn':'neutral',false));
     rows.replaceChildren(...hits.map(item=>{
-      const p=data.rooms[item.id];
-      const info=guide.describe(p,today,null,true,false);
+      const p=guide.profile(data,item.id);
+      const info=guide.describe(p,today,null,online,false);
       const status=p?.bookingId && info.status==='예약 확인 필요' ? '기기에서 예약 조회' : info.status;
       const next=info.timeline.find(e=>e.end>today.time);
       return h('article',{class:'space-row','aria-label':item.label},
-        h('div',null,h('strong',null,item.label),h('small',null,p?.open?p.open+' – '+p.close:'운영 시간 미등록')),
+        h('div',null,h('strong',null,item.label),h('small',null,p?.automatic?'자동 연동 · '+p.open+' – '+p.close:p?.open?p.open+' – '+p.close:'운영 시간 미등록')),
         pill(status,info.tone==='open'?'success':info.tone==='stop'?'warn':'neutral',false),
-        h('div',null,'오늘 일정 '+info.timeline.length+'건',h('small',null,next?next.start+' '+next.title:'남은 공개 일정 없음')),
+        h('div',null,!online || info.missing?'연동 확인 필요':'오늘 일정 '+info.timeline.length+'건',h('small',null,next?next.start+' '+next.title:info.missing || !online?'':'남은 공개 일정 없음')),
         btn('운영 정보',{icon:'edit',size:'sm',onClick:()=>edit(item)}));
     }));
     if (!hits.length) rows.append(h('p',{class:'photo-empty'},'조건에 맞는 공간이 없습니다.'));
   }
-  ctx.refresh=async()=>{ [data,devices]=await Promise.all([api('GET',url),api('GET','/api/kiosks')]); if(ctx.alive())draw(); };
+  ctx.refresh=async(full=true)=>{
+    const seq=++generation;
+    try {
+      const result=await Promise.all([api('GET',url),full?api('GET','/api/kiosks'):devices]);
+      if (!ctx.alive() || seq!==generation) return;
+      [data,devices]=result;
+      online=true;
+      draw();
+    } catch (e) {
+      if (ctx.alive() && seq===generation) { online=false; draw(); }
+      throw e;
+    }
+  };
+  const timer=setInterval(()=>ctx.refresh(false).catch(()=>{}),30000);
+  ctx.cleanup.push(()=>clearInterval(timer));
   floor.onchange=query.oninput=draw;
   draw();
   main.replaceChildren(h('div',{class:'page'},
-    pageHead('공간 운영','공간별 이용 정보와 공개 일정을 관리합니다. 예약 상태는 연결된 기기에서 확인합니다.',
+    pageHead('공간 운영','오늘 일정과 이용 상태를 30초마다 확인합니다.',
       btn('새로고침',{icon:'reload',onClick:()=>ctx.refresh().catch(e=>toast(e.message,'error'))}),
       btn('길찾기 설정',{kind:'primary',icon:'settings',onClick:settings})),
-    banner,h('div',{class:'photo-filters'},floor,query,count),rows));
+    sources,banner,h('div',{class:'photo-filters'},floor,query,count),rows));
 }
 
 async function pageRoomPhotos(main, ctx) {

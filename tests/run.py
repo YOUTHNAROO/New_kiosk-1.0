@@ -9,6 +9,7 @@ subprocess.run(['node','tests/walking.cjs'],check=True)
 subprocess.run(['node','tests/guide.cjs'],check=True)
 subprocess.run(['dotnet','run','--project','tests/platform','-c','Release'],check=True)
 subprocess.run(['dotnet','build','server','-c','Release'],check=True)
+subprocess.run(['dotnet','run','--project','tests/schedule','-c','Release'],check=True)
 with tempfile.TemporaryDirectory() as tmp:
  folder=Path(os.getenv('KIOSK_TEST_DIR') or tmp).resolve()
  folder.mkdir(parents=True,exist_ok=True)

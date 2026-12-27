@@ -392,7 +392,7 @@
     KK.platformInfo = info;
     applyMenus(kioskRef.services);
     const t = info?.retake;
-    kioskRef.setNotices(info?.notices || [], info?.holiday, t?.visible ? (t.open ? 'open' : 'closed') : 'hidden');
+    kioskRef.setNotices(info?.notices || [], t?.visible ? (t.open ? 'open' : 'closed') : 'hidden');
     if (t) {
       expiryTimer = setTimeout(() => {
         if (KK.platformInfo !== info) return;
@@ -424,7 +424,7 @@
     if (!kioskRef) return;
     KK.platformInfo = null;
     applyMenus(kioskRef.services);
-    kioskRef.setNotices([], false, 'hidden');
+    kioskRef.setNotices([], 'hidden');
     refreshCenter();
     kioskRef.opts.idleSeconds = Number(KK.settings.screen.idleSeconds) || 90;
     kioskRef.opts.resultSeconds = Number(KK.settings.screen.resultSeconds) || kioskRef.opts.resultSeconds || 15;

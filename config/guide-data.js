@@ -1,7 +1,7 @@
 // Shared by the visitor screen, the console and the standalone phone map.
 (function (global) {
   'use strict';
-  const types = { class: '수업 중', rental: '대관 중', event: '행사 중', maintenance: '점검 중', closed: '이용 중지', busy: '이용 중' };
+  const types = { pending:'승인 대기', blocked:'이용 제한', booked:'예약 중', class: '수업 중', rental: '대관 중', event: '행사 중', maintenance: '점검 중', closed: '이용 중지', busy: '이용 중' };
   function clock(ms = Date.now()) {
     const local = new Date(ms + 9 * 3600000).toISOString();
     return { date: local.slice(0, 10), time: local.slice(11, 16) };
@@ -24,8 +24,29 @@
     if (slots.some((s, i) => i && slots[i-1].end > s.start)) return null;
     return { date, open:raw.open, close:raw.close, slots };
   }
+  function profile(data, key) {
+    const saved = data?.rooms?.[key];
+    const source = data?.automatic?.[key];
+    if (!source && !saved) return null;
+    const { date } = data.sync || {};
+    if (!source) return { ...saved, sourceDate:date };
+    // Keep editorial details and explicit maintenance stops. Never write imported
+    // events back to the catalogue or double count a legacy reservation.
+    const events = source.events.map(e => ({...e,
+      title:source.parts>1 ? e.part+' · '+e.title : e.title}));
+    return { ...saved, sourceDate:date, automatic:true, complete:source.complete,
+      parts:source.parts, open:'09:00', close:'22:00', bookingId:'', events,
+      status:['maintenance','closed'].includes(saved?.status) ? saved.status : 'auto' };
+  }
+  function progress(e,time) {
+    if (time < e.start) return '예정';
+    if (time >= e.end) return '종료';
+    return ({pending:'대기',closed:'휴관',blocked:'제한',booked:'예약'})[e.type] || '진행 중';
+  }
   function describe(p, now, live, connected, blocked) {
     const { date, time } = now;
+    const validDay = !p?.sourceDate || p.sourceDate === date;
+    const missing = !validDay || (p?.automatic && !p.complete);
     const events = (p?.events || []).filter((e) => e.date === date).sort(byStart);
     const current = events.find((e) => at(e,time));
     const book = p?.bookingId && live?.date === date ? live : null;
@@ -51,10 +72,22 @@
     const hours = [p, book].filter(v => v?.open && v.close);
     const open = hours.map(v=>v.open).sort().at(-1);
     const close = hours.map(v=>v.close).sort()[0];
-    const result = (status, tone) => ({ status, tone, timeline, open, close });
+    const result = (status, tone) => ({ status, tone, timeline, open, close, missing:!!missing });
     if (blocked) return result('이용 제한','stop');
     if (!connected || !p) return result('확인 필요','quiet');
     if (p.status !== 'auto') return result(types[p.status], p.status === 'busy' ? 'busy' : 'stop');
+    if (missing) return result('확인 필요','quiet');
+    if (p.parts > 1 && current) {
+      const active = events.filter(e => at(e,time));
+      if (active.length < p.parts) {
+        if (['closed','blocked'].includes(current.type)) return result('일부 이용 제한','stop');
+        if (current.type === 'pending') return result('일부 승인 대기','quiet');
+        return result(current.type === 'booked'?'일부 예약 중':'일부 이용 중','busy');
+      }
+      if (!active.every(e => e.type===current.type)) return result('이용 제한','stop');
+    }
+    if (current?.type === 'blocked') return result('이용 제한','stop');
+    if (p.automatic && current?.type === 'closed') return result('휴관','stop');
     if (slot?.status === 'closed' || ['maintenance','closed'].includes(current?.type))
       return result(current?.type === 'maintenance' ? '점검 중' : '이용 중지','stop');
     if (current) return result(types[current.type],'busy');
@@ -123,5 +156,5 @@
     svg.append(start);
     return svg;
   }
-  global.NarooGuide = { diagram, clock, availability, describe, key, candidate, accessible, mobile, decode, types };
+  global.NarooGuide = { diagram, clock, availability, profile, progress, describe, key, candidate, accessible, mobile, decode, types };
 })(window);

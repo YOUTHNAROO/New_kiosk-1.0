@@ -35,6 +35,7 @@ builder.Services.AddSingleton<DeviceKeys>();
 builder.Services.AddSingleton<AuthService>();
 builder.Services.AddSingleton<EngineerAuth>();
 builder.Services.AddSingleton<Stores>();
+builder.Services.AddSingleton<SpaceSchedule>();
 builder.Services.AddSingleton<EventHub>();
 builder.Services.AddHostedService<KioskMonitor>();
 builder.Services.AddSingleton<GoogleSheets>();

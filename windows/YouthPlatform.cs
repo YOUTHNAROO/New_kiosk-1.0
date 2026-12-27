@@ -19,7 +19,7 @@ namespace MapoKiosk;
                 → 카드 승인 → trs_no(CARD·PA) → approval_insert → Update_Save_Data → company_info → CF_Receipt_Print
    · 환불 신청  Member_Current_List · Refund_Reason_List · common_code_list(H26 은행) → refund_request_save_data
    · 자유공간   freespace_get_product → wf_day_save_insert_new_v2(0원) → Update_Save_Data(U1) → wf_freespace_enter_insert
-   · 화면       search_notice(공지) · center_holiday_check(휴관일) · repayment_term(재등록 기간) · system_setting
+   · 화면       search_notice(공지) · repayment_term(재등록 기간) · system_setting
 
    저장하는 호출(결제·환불 신청·입장 기록)은 설정 '플랫폼에 저장'(platform.write)을 켰을 때만 보냅니다.
    기존 프로그램이 로그에 남기지 않은 부분(토큰을 보내는 헤더, 일부 POST 본문 형식)은 운영 전에
@@ -163,12 +163,12 @@ public sealed class YouthPlatform(KioskConfig.PlatformPart p, string? niceTax = 
         if (!p.Write) throw new KioskException("통합플랫폼에 저장하는 기능이 꺼져 있어요. 1층 안내데스크로 와 주세요.");
     }
 
-    /* ---- 화면 정보: 공지 · 휴관일 · 재등록 기간 ------------------------------ */
-    sealed record Schedule(DateTime Now, int Start, int End, bool Holiday, bool Allowed, string NewStart, string NewEnd)
+    /* ---- 화면 정보: 공지 · 재등록 기간 ------------------------------ */
+    sealed record Schedule(DateTime Now, int Start, int End, bool Allowed, string NewStart, string NewEnd)
     {
         public static bool Includes(int day, int first, int last) => first <= last ? day >= first && day <= last : day >= first || day <= last;
         public bool Visible => Allowed && Includes(Now.Day, Start, End);
-        public bool Open => Visible && !Holiday && Now.DayOfWeek switch
+        public bool Open => Visible && Now.DayOfWeek switch
         {
             DayOfWeek.Sunday => false,
             DayOfWeek.Saturday => Now.Hour is >= 9 and < 18,
@@ -190,15 +190,13 @@ public sealed class YouthPlatform(KioskConfig.PlatformPart p, string? niceTax = 
     async Task<Schedule> ReadSchedule(CancellationToken ct)
     {
         var term = Rows(await Get("repayment_term", new Dictionary<string, string?> { ["as_center_id"] = Center }, ct)).FirstOrDefault() as JsonObject;
-        var hol = Rows(await Get("center_holiday_check", new Dictionary<string, string?> { ["center_id"] = Center }, ct)).FirstOrDefault() as JsonObject;
         var start = Num(term?["Rerequisition_start_day"]);
         var end = Num(term?["Rerequisition_end_day"]);
-        var count = Num(hol?["cnt"]);
-        if (start is not (>= 1 and <= 31) || end is not (>= 1 and <= 31) || count is not >= 0)
-            throw new KioskException("통합플랫폼의 재접수 기간과 휴관 여부를 확인하지 못했어요.");
+        if (start is not (>= 1 and <= 31) || end is not (>= 1 and <= 31))
+            throw new KioskException("통합플랫폼의 재접수 기간을 확인하지 못했어요.");
         var now = await ServerTime(ct);
         var allowed = !p.LimitRetake || Schedule.Includes(now.Day, p.RetakeFrom, p.RetakeTo);
-        return new Schedule(now, (int)start.Value, (int)end.Value, count > 0, allowed,
+        return new Schedule(now, (int)start.Value, (int)end.Value, allowed,
             S(term?["Kiosk_New_Start_Date"]), S(term?["Kiosk_New_End_Date"]));
     }
 
@@ -237,7 +235,7 @@ public sealed class YouthPlatform(KioskConfig.PlatformPart p, string? niceTax = 
                 retake = current == null ? null : new { startDay = current.Start, endDay = current.End, newStart = current.NewStart, newEnd = current.NewEnd,
                     visible = current.Visible, open = current.Open, validSeconds = Math.Min(75, 3600 - current.Now.Minute * 60 - current.Now.Second) },
                 serverTime = current?.Now.ToString("yyyy-MM-ddTHH:mm:ss", Inv),
-                holiday = current?.Holiday ?? false, notices, deductUse, write = p.Write,
+                notices, deductUse, write = p.Write,
             };
         }
         finally { infoGate.Release(); }

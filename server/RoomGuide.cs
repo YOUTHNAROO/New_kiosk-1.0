@@ -70,17 +70,19 @@ public sealed class RoomGuide
     }
 
     static IResult Error() => Http.Error(503, "공간 운영 저장 파일을 확인하세요.");
-    IResult Read(bool admin)
+    async Task<IResult> Read(bool admin, SpaceSchedule source, CancellationToken ct)
     {
+        var (feed, revision) = await source.Read(ct);
         var data = current;
         if (data == null) return Error();
-        if (admin) return Results.Json(data);
         var now = DateTimeOffset.UtcNow;
-        var today = now.ToOffset(TimeSpan.FromHours(9)).ToString("yyyy-MM-dd",CultureInfo.InvariantCulture);
-        var rooms = data.Rooms.ToDictionary(i => i.Key, i => i.Value with {
+        var today = SpaceSchedule.Date(now);
+        var rooms = admin ? data.Rooms : data.Rooms.ToDictionary(i => i.Key, i => i.Value with {
             Events = i.Value.Events.Where(e => e.Date == today).OrderBy(e => e.Start).ToArray()
         });
-        return Results.Json(new { data.Version, data.MobileUrl, data.LiftOut, rooms, now });
+        var sync = new { feed.State, feed.Date, feed.Count, total = OpenSchedule.Total, feed.CheckedAt,
+            revision = admin ? revision : null };
+        return Results.Json(new { data.Version, data.MobileUrl, data.LiftOut, rooms, now, sync, automatic = feed.Rooms });
     }
 
     async Task<IResult> Save(string? id, HttpRequest request)
@@ -127,11 +129,12 @@ public sealed class RoomGuide
 
     public static void Register(RouteGroupBuilder group, bool admin)
     {
-        group.MapGet("/room-guide", (Stores s, HttpContext c) => {
+        group.MapGet("/room-guide", (Stores s, SpaceSchedule source, HttpContext c) => {
             c.Response.Headers.CacheControl = "private, no-store";
-            return s.Guide.Read(admin);
+            return s.Guide.Read(admin, source, c.RequestAborted);
         });
         if (!admin) return;
+        group.MapPut("/room-sources", (SpaceSchedule source, HttpRequest r) => source.Configure(r));
         group.MapPut("/room-guide", (Stores s, HttpRequest r) => s.Guide.Save(null,r));
         group.MapPut("/room-guide/{id}", (Stores s, HttpRequest r, string id) => s.Guide.Save(id,r));
     }
