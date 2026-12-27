@@ -14,6 +14,7 @@
     <Compile Include="../../windows/PaymentContracts.cs" Link="PaymentContracts.cs" />
     <Compile Include="../../windows/NiceDll.cs" Link="NiceDll.cs" />
     <Compile Include="../../windows/NicePlan.cs" Link="NicePlan.cs" />
+    <Compile Include="../../windows/VoucherProof.cs" Link="VoucherProof.cs" />
     <Compile Include="../../windows/VoucherTerminal.cs" Link="VoucherTerminal.cs" />
     <Compile Include="../../windows/NiceVcat.cs" Link="NiceVcat.cs" />
   </ItemGroup>

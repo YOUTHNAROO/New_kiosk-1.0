@@ -59,7 +59,7 @@ public sealed class KioskBridge(MainForm form, CoreWebView2 core, KioskSettings 
         var c = cfg.Current;
         if (cmd.StartsWith("engineer.")) return await EngineerAsync(cmd["engineer.".Length..], a, c);
         if (cmd is "settings.save" or "refund.list" or "payment.list" or "payment.cancel" or "payment.resyncMember"
-            or "payment.reprint" or "device.test" or "device.receiptPreview" or "printers.list" or "serial.ports" or "app.restart" or "app.reload")
+            or "payment.reprint" or "payment.verifyVoucher" or "device.test" or "device.receiptPreview" or "printers.list" or "serial.ports" or "app.restart" or "app.reload")
         {
             if (DateTime.Now >= adminUntil && DateTime.Now >= engineerUntil)
                 throw new KioskException("관리자 인증이 필요해요.");
@@ -205,7 +205,7 @@ public sealed class KioskBridge(MainForm form, CoreWebView2 core, KioskSettings 
                 if (p["voucher"] is JsonObject originalVoucher)
                 {
                     voucher = new VoucherTerminal(c, (string?)p["paymentMethod"] ?? "");
-                    if (!voucher.Owns(originalVoucher) || !(await voucher.CheckAsync(ct)).Ok)
+                    if (!await voucher.CanCancelAsync(originalVoucher, ct))
                         throw new KioskException("원승인 상품권 가맹점과 연결을 확인해 주세요.");
                 }
                 if (voucher == null && (p["nice"] != null) != c.Card.IsNice) throw new KioskException("원승인과 같은 연결 방식에서 취소해 주세요.");
@@ -248,6 +248,18 @@ public sealed class KioskBridge(MainForm form, CoreWebView2 core, KioskSettings 
                 var sync = await NotifyMemberCancelAsync(payments.Get((string?)p["id"] ?? "") ?? p, c, ct);
                 server.Kick(); // 관리 웹 '결제 현황'에 바로 반영
                 return new { ok = true, message = $"{cr.Message ?? "결제를 취소했어요."} {sync}".Trim() };
+            }
+            case "payment.verifyVoucher":
+            {
+                string pid = (string?)a["id"] ?? "";
+                var record = payments.Get(pid);
+                if (record == null || (bool?)record["platformSaved"] != false || c.Member.Mode != "platform" ||
+                    record["voucher"] is not JsonObject info || (string?)info["kiosk"] != c.Kiosk.Id ||
+                    !await devices().Platform.ConfirmVoucherAsync(record, ct))
+                    throw new KioskException("원승인과 일치하는 수납 전표를 확인하지 못했습니다. 재결제하지 말고 가맹점과 짐어스 내역을 확인하세요.");
+                if (!payments.ConfirmVoucher(pid, record)) throw new KioskException("거래 상태가 바뀌었거나 저장되지 않았습니다. 내역을 다시 확인하세요.");
+                server.Kick();
+                return new { ok = true, message = "원승인과 통합플랫폼 수납 내역이 일치합니다." };
             }
             case "payment.reprint":
             {

@@ -156,6 +156,7 @@ public sealed class KioskConfig
     {
         public bool Enabled { get; set; }
         public string Merchant { get; set; } = "";
+        public string DealType { get; set; } = "";
         public int Port { get; set; } = 8091;
         public string Key { get; set; } = "";
         public bool Paired { get; set; }
@@ -306,12 +307,16 @@ public sealed class KioskConfig
         foreach (string id in VoucherTerminal.Providers)
         {
             var part = Card.Provider(id);
+            if (!string.IsNullOrEmpty(part.DealType) && !VoucherProof.ValidDeal(part.DealType))
+                return "상품권 수납 구분은 플랫폼에서 확인한 승인용 코드로 설정해 주세요.";
             if (part.Port is < 1024 or > 65535 || !Regex.IsMatch(part.Merchant ?? "", @"\A[A-Za-z0-9_-]{0,40}\z") ||
                 (part.Enabled && string.IsNullOrEmpty(part.Merchant)))
                 return "모바일 상품권 가맹점 ID와 연결 포트를 확인해 주세요.";
             if (!string.IsNullOrEmpty(part.Key) && !VoucherTerminal.ValidKey(part.Key))
                 return "상품권 연결 키는 64자리 16진수입니다.";
         }
+        if (!string.IsNullOrEmpty(Card.SeoulPay.DealType) && Card.SeoulPay.DealType == Card.ZeroPay.DealType)
+            return "서울Pay+와 제로페이의 수납 구분을 구별할 수 없습니다.";
         if (Card.ClearLocalTerminalId || !string.IsNullOrEmpty(Card.LocalTerminalId) &&
             (!NiceSale.ValidTerminal(Card.LocalTerminalId) || Card.LocalTerminalId.Equals(Card.CultureTerminalId, StringComparison.OrdinalIgnoreCase)))
             return "지역화폐 카드 번호는 문화비와 다른 단말기 번호로 등록해 주세요. 영문·숫자 10자리입니다.";

@@ -133,12 +133,20 @@ public static partial class KioskLogic
                 return "상품권 연결 키는 키오스크에서만 등록할 수 있어요.";
             if (part["port"] is { } port && (port is not JsonValue pv || !pv.TryGetValue<int>(out var pn) || pn is < 1024 or > 65535))
                 return "상품권 포트는 1024부터 65535까지의 정수입니다.";
+            var deal = part["dealType"];
+            if (deal != null && (deal.GetValueKind() != JsonValueKind.String ||
+                !System.Text.RegularExpressions.Regex.IsMatch(J.Str(deal) ?? "", @"\A[A-Z0-9]{0,12}\z") ||
+                J.Str(deal) is "D1" or "SC" or "ZC" or "CC" or "KC"))
+                return "상품권 수납 구분은 짐어스에서 확인한 승인용 코드로 설정해 주세요.";
             var merchant = part["merchant"];
             if (merchant != null && (merchant.GetValueKind() != JsonValueKind.String ||
                 !System.Text.RegularExpressions.Regex.IsMatch(J.Str(merchant) ?? "", @"\A[A-Za-z0-9_-]{0,40}\z")) ||
                 part["enabled"]?.GetValueKind() == JsonValueKind.True && string.IsNullOrEmpty(J.Str(merchant)))
                 return "상품권 가맹점 ID를 확인해 주세요.";
         }
+        if (J.Str(J.At(b, "card", "seoulPay", "dealType")) is { Length: > 0 } seoulDeal &&
+            seoulDeal == J.Str(J.At(b, "card", "zeroPay", "dealType")))
+            return "서울Pay+와 제로페이의 수납 구분을 구별할 수 없습니다.";
         foreach (var (field, erase) in new[] { ("cultureTerminalId", "clearCultureTerminalId"), ("localTerminalId", "clearLocalTerminalId") })
         {
             var tid = J.At(b, "card", field);

@@ -16,7 +16,7 @@ public sealed record PaymentRoute(string Method, string Label, VoucherTerminal? 
         if (installment == 0 && c.Card.IsNice)
         {
             if (method == "local" && c.Card.LocalCard) return new(method, "지역화폐 카드", LocalTerminal: c.Card.LocalTerminalId);
-            if (VoucherTerminal.Providers.Contains(method) && c.Card.Provider(method).Enabled && new VoucherTerminal(c, method) is { Paired: true } v)
+            if (VoucherTerminal.Providers.Contains(method) && c.Card.Provider(method).Enabled && VoucherProof.ValidDeal(c.Card.Provider(method).DealType) && new VoucherTerminal(c, method) is { Paired: true } v)
                 return new(method, v.Label, v);
         }
         throw new KioskException("사용 가능한 결제 수단인지 확인해 주세요. 지역화폐는 일시불만 가능합니다.");

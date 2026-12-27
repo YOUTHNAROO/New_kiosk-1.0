@@ -68,6 +68,7 @@ with sync_playwright() as p:
  page.locator('[name="card.localTerminalId"]').fill('TESTTEST03')
  for name in ['seoulPay','zeroPay']:
   page.locator(f'[name="card.{name}.enabled"]').evaluate("el => el.click()")
+  page.locator(f'[name="card.{name}.dealType"]').fill('TESTA' if name=='seoulPay' else 'TESTB')
   page.locator(f'[name="card.{name}.merchant"]').fill('test-point-'+name)
  assert page.locator('[name="card.seoulPay.port"]').input_value()=='8091'
  assert page.locator('[name="card.vatPolicy"]').input_value()=='server'
@@ -80,6 +81,7 @@ with sync_playwright() as p:
  assert heartbeat()['settings']['member']['platform']['limitRetake'] is False
  saved=heartbeat()['settings']
  assert saved['card']['mode']=='niceDll' and saved['card']['cultureSplit'] is True and saved['card']['van']=='NICE' and saved['card']['readerBaud']==9600
+ assert saved['card']['seoulPay']['dealType']=='TESTA' and saved['card']['zeroPay']['dealType']=='TESTB'
  assert saved['card']['cultureTerminalId']=='TESTTEST02' and saved['card']['localCard'] and saved['card']['seoulPay']['enabled'] and saved['card']['zeroPay']['merchant']=='test-point-zeroPay'
  assert saved['card']['localTerminalId']=='TESTTEST03' and 'TESTTEST03' not in response.value.text()
  assert 'TESTTEST02' not in response.value.text() and 'TESTTEST02' not in a.get('/api/kiosks').text()
@@ -92,7 +94,7 @@ with sync_playwright() as p:
  assert reset['clearCultureTerminalId'] and not reset['cultureTerminalId']
  assert saved['screen']['idleSeconds']==20 and saved['screen']['resultSeconds']==3
  for bad in [{'localTerminalId':'testtest02','cultureTerminalId':'TESTTEST02'},{'localTerminalId':'0000000000'},{'cultureTerminalId':'0000000000'},{'cultureTerminalId':'abc'},{'cultureTerminalId':'TESTTEST02','clearCultureTerminalId':True},
-             {'seoulPay':{'enabled':True}},{'zeroPay':{'port':80}},{'seoulPay':{'port':8081.2}},{'zeroPay':{'merchant':'//host'}},{'seoulPay':{'key':'local-only'}},{'localCard':1},{'cultureSplit':'yes'}, {'mode':'niceDll','van':'KICC'}, {'vatPolicy':'guess'}, {'readerPort':'COM0'}, {'mode':'niceVcat','van':'KICC'}]:
+             {'seoulPay':{'dealType':'TEST'},'zeroPay':{'dealType':'TEST'}},{'seoulPay':{'dealType':1}},{'seoulPay':{'dealType':'D1'}},{'zeroPay':{'dealType':'ZC'}},{'zeroPay':{'dealType':'!' }},{'seoulPay':{'enabled':True}},{'zeroPay':{'port':80}},{'seoulPay':{'port':8081.2}},{'zeroPay':{'merchant':'//host'}},{'seoulPay':{'key':'local-only'}},{'localCard':1},{'cultureSplit':'yes'}, {'mode':'niceDll','van':'KICC'}, {'vatPolicy':'guess'}, {'readerPort':'COM0'}, {'mode':'niceVcat','van':'KICC'}]:
   assert a.put('/api/kiosks/QA-1/settings',data={'card':bad}).status==400
  assert a.put('/api/kiosks/QA-1/settings',data={
     'memberCard':{'input':'serial','mode':'reader','port':'COM1'},
@@ -217,7 +219,7 @@ with sync_playwright() as p:
  package=os.environ.get('KIOSK_APP_PACKAGE')
  if package:
   payload=Path(package).read_bytes()
-  res=a.post('/api/releases',multipart={'kind':'app','version':'1.5.4','file':{'name':'app.zip','mimeType':'application/zip','buffer':payload}},timeout=100000)
+  res=a.post('/api/releases',multipart={'kind':'app','version':'1.5.5','file':{'name':'app.zip','mimeType':'application/zip','buffer':payload}},timeout=100000)
   assert res.ok, res.text()[:200]
   app=res.json()
   deploy(app,['QA-2'])

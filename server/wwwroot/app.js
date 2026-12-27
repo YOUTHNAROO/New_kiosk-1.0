@@ -822,8 +822,8 @@ const DEFAULT_SETTINGS = {
     readerPort: 'COM5', readerBaud: 9600, vatPolicy: 'server',
     cultureSplit: false, cultureTerminalId: '', clearCultureTerminalId: false, cultureTerminalRegistered: false,
     localCard: false, localTerminalId: '', clearLocalTerminalId: false, localTerminalRegistered: false,
-    seoulPay: {enabled:false, merchant:'', port:8091, paired:false},
-    zeroPay: {enabled:false, merchant:'', port:8092, paired:false}
+    seoulPay: {enabled:false, merchant:'', dealType:'', port:8091, paired:false},
+    zeroPay: {enabled:false, merchant:'', dealType:'', port:8092, paired:false}
   },
   // 예전 목적별 freeMinutes는 기본값에 넣지 않음 (있으면 그대로 두고 화면에만 안 보임)
   parking: { mode: 'off', apiUrl: '', apiKey: '', memberMinutes: 120, showImage: true, feeText: '무료 시간이 지나면 10분마다 500원이 붙어요.' },
@@ -1526,13 +1526,15 @@ function editKioskSettings(id) {
   const providers = [['seoulPay','서울Pay+'], ['zeroPay','제로페이']].map(([id,label]) => {
     const prefix = 'card.' + id + '.';
     const toggle = switchBox(label + ' 모바일 상품권', base.card[id].enabled, {name:prefix+'enabled'});
+    const dealType = txt(prefix+'dealType', {maxlength:12, pattern:'[A-Z0-9]{1,12}', placeholder:'짐어스 확인 후 입력'});
     const merchant = txt(prefix+'merchant', {maxlength:40, pattern:'[A-Za-z0-9_\\-]{1,40}', placeholder:'계약한 가맹점 ID'});
     const port = num(prefix+'port', {min:1024, max:65535});
     const fields = h('div', {class:'grid2', style:'margin-top:12px'},
-      field(label+' 가맹점 ID', merchant), field('로컬 에이전트 포트', port, {hint:'키오스크 PC의 127.0.0.1로만 연결합니다.'}));
+      field(label+' 가맹점 ID', merchant), field('로컬 에이전트 포트', port, {hint:'키오스크 PC의 127.0.0.1로만 연결합니다.'}),
+      field('통합플랫폼 수납 구분', dealType, {span:true, hint:'짐어스 전표의 승인 구분을 입력하세요. 비워 두면 방문객에게 이 수단이 표시되지 않습니다.'}));
     const row = h('div', {style:'margin-top:16px'}, toggle.el,
       h('p', {class:'hint'}, base.card[id].paired ? '기기 연결 키 등록됨. 결제 전에 스캐너와 수납 연결을 확인합니다.' : '키오스크 관리자에서 이 서비스의 연결 키를 등록하고 연결을 확인하세요.'), fields);
-    return {id, toggle, merchant, port, fields, row};
+    return {id, toggle, merchant, dealType, port, fields, row};
   });
   const regional = fieldset('지역화폐', localCard.el,
     h('p', {class:'hint'}, 'NICE로 수납 가능한 가맹점만 켜세요. 카드 종류는 자동 판별하지 않습니다.'), localFields,
@@ -1617,7 +1619,7 @@ function editKioskSettings(id) {
     localId.disabled = niceFields.hidden || localFields.hidden || clearLocal.input.checked;
     for (const p of providers) {
       p.fields.hidden = !p.toggle.input.checked;
-      p.merchant.disabled = p.port.disabled = niceFields.hidden || p.fields.hidden;
+      p.merchant.disabled = p.dealType.disabled = p.port.disabled = niceFields.hidden || p.fields.hidden;
       p.merchant.required = !p.merchant.disabled;
     }
     cultureId.disabled = niceFields.hidden || clearId.input.checked;
@@ -2857,7 +2859,7 @@ async function pagePayments(main, ctx) {
           h('td', { class: 'num' }, h('b', null, fmtWon(p.amount))),
           h('td', { class: 'mono' }, p.approvalNo || '-', p.receiptNo ? h('span', { class: 'sub' }, `${p.platform ? '거래' : '접수'} ${p.receiptNo}`) : null),
           h('td', null, pill(label, tone),
-            p.platform && p.platformSaved === false ? h('span', { class: 'sub' }, '통합플랫폼 저장 안 됨 — 확인 필요') : null,
+            p.platform && p.platformSaved === false ? h('span', { class: 'sub' }, '통합플랫폼 수납 미확인') : null,
             needPlatformCancel(p) ? h('span', { class: 'sub' }, '짐어스 관리 프로그램에서 등록 취소') : p.memberSync === 'failed' ? h('span', { class: 'sub' }, '회원 시스템 반영 실패') : null));
       })))));
   }

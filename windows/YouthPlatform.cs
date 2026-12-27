@@ -615,6 +615,13 @@ public sealed class YouthPlatform(KioskConfig.PlatformPart p, string? niceTax = 
                 {
                     bool matches = rows.All(x => S(x["trs_no"]) == trsNo && Num(x["receive_amount"]) >= 0 && Num(x["vat_amount"]) >= 0)
                         && rows.Sum(x => I(x["receive_amount"])) == total && rows.Sum(x => I(x["vat_amount"])) == plan.Vat;
+                    if (route?.Voucher is { } method)
+                    {
+                        var paid = approvals.Single().payment;
+                        var proof = new VoucherProof(trsNo, code, method.DealType, paid.ApprovalNo!,
+                            S(paid.Detail?["approvalDate"]), S(paid.Detail?["approvalTime"]), total, plan.Vat);
+                        matches &= proof.Matches(rc);
+                    }
                     if (!matches || (needsReconciliation && route?.Voucher == null && rows.Sum(x => I(x["card_amount"])) != total))
                     {
                         needsReconciliation = true;
@@ -652,6 +659,19 @@ public sealed class YouthPlatform(KioskConfig.PlatformPart p, string? niceTax = 
         catch (Exception ex) { Log.Error("[통합플랫폼] 등록 완료 후 출력 실패", ex); }
 
         return new JsonObject { ["receiptNo"] = trsNo, ["approvalNo"] = approvals[0].payment.ApprovalNo, ["amount"] = total, ["saved"] = true, ["printed"] = printed, ["receipt"] = receipt };
+    }
+
+    // Recovery is GET-only. An ambiguous posting must never be repeated to see whether it worked.
+    public async Task<bool> ConfirmVoucherAsync(JsonObject record, CancellationToken ct)
+    {
+        if (record["voucher"] is not JsonObject info || S(info["center"]) != Center ||
+            !VoucherTerminal.Providers.Contains(S(info["provider"])) || S(info["provider"]) != S(record["paymentMethod"]) ||
+            S(record["status"]) != "approved" || (bool?)record["cancelPending"] == true) return false;
+        var proof = VoucherProof.FromRecord(record);
+        if (!proof.Valid) return false;
+        var rc = await Get("CF_Receipt_Print", new Dictionary<string, string?> {
+            ["as_center_id"] = Center, ["as_sales_date"] = proof.Number[..8], ["as_trs_no"] = proof.Number }, ct);
+        return proof.Matches(rc);
     }
 
     /// <summary>yyyyMMdd + HHmmss → yyyy-MM-dd HH:mm:ss</summary>

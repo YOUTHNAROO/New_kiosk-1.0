@@ -187,6 +187,8 @@ await Reject(() => Task.FromResult(PaymentRoute.Choose(pc, "local", 0)));
 await Reject(() => Task.FromResult(PaymentRoute.Choose(pc, "cash", 0)));
 pc.Card.LocalCard = pc.Card.SeoulPay.Enabled = true;
 pc.Card.SeoulPay.Merchant = "unit";
+pc.Card.SeoulPay.DealType = "TESTA";
+pc.Card.ZeroPay.DealType = "TESTB";
 await Reject(() => Task.FromResult(PaymentRoute.Choose(pc, "seoulPay", 0)));
 pc.Card.SeoulPay.Key = Convert.ToHexString(System.Security.Cryptography.RandomNumberGenerator.GetBytes(32));
 Check(!JsonSerializer.Serialize(pc.Masked()).Contains(pc.Card.SeoulPay.Key) && pc.Masked().Card.SeoulPay.Paired, "local pairing status only");
@@ -203,8 +205,15 @@ var method = PaymentRoute.Choose(pc, "seoulPay", 0) with { Voucher = terminal };
 pc.Card.LocalTerminalId = "TESTTEST03";
 var physical = PaymentRoute.Choose(pc, "local", 0);
 Check((await terminal.CheckAsync(ct)).Ok, "paired capabilities");
+foreach (string bad in new[] {"", "D1", "SC", "ZC", "A ", "1/2"})
+{
+    pc.Card.SeoulPay.DealType = bad;
+    await Reject(() => Task.FromResult(PaymentRoute.Choose(pc, "seoulPay", 0)));
+    Check(!(await terminal.CheckAsync(ct)).Ok, "no approval without distinct voucher codes");
+}
+pc.Card.SeoulPay.DealType = "TESTA";
 var side = new NiceSale("TESTTEST01", 1091, 0);
-foreach (string failure in new[]{"mac", "provider", "nonce", "amount", "merchant", "method", "vat", "tx", "timeout", "missing"})
+foreach (string failure in new[]{"numeric", "deal", "mac", "provider", "nonce", "amount", "merchant", "method", "vat", "tx", "timeout", "missing"})
 {
     terminalApi.Fault = failure;
     int attempts = terminalApi.Actions.Count;
@@ -227,7 +236,8 @@ async Task<JsonObject> Regional(PaymentRoute route, JsonObject plan)
     {
         if (route.Method == "local") return new PaymentResult(true, "CASE", null, new JsonObject { ["terminalId"] = sale!.Terminal });
         var paid = await route.Voucher!.ApproveAsync(number, amount, sale!, ct);
-        if (paid.Approved) record = new JsonObject { ["amount"] = amount, ["receiptNo"] = number, ["approvalNo"] = paid.ApprovalNo,
+        if (paid.Approved) record = new JsonObject { ["status"] = "approved", ["memberId"] = "M", ["paymentMethod"] = route.Method,
+            ["platformSaved"] = false, ["amount"] = amount, ["receiptNo"] = number, ["approvalNo"] = paid.ApprovalNo,
             ["voucher"] = route.Voucher.Metadata(paid, sale!) };
         return paid;
     }, (r, _) => Task.FromResult((string?)r["paymentMethod"] == route.Method && !r.ToJsonString().Contains("PRIVATE")),
@@ -246,17 +256,36 @@ Check(api.Count("Insert_Save_Data_Multi") == 0, "local TID cannot be a culture T
 api.Fault = "voucher";
 Check((bool?)(await Regional(method, one))["printed"] == true && api.Count("approval_insert") == 0 &&
     api.Count("Update_Save_Data") == 0 && string.Join(",",terminalApi.Actions) == "approve,finalize", "voucher without card posting");
+api.Calls.Clear();
+terminalApi.Actions.Clear();
+Check(await splitClient.ConfirmVoucherAsync(record, ct) && api.Calls.SequenceEqual(["CF_Receipt_Print"]) && terminalApi.Actions.Count == 0, "read-only recovery");
+foreach (var field in new[]{"member_code","trs_no","receive_amount","vat_amount","approval_date","approval_time","approval_no","approval_amount","deal_type","twice","missing","noitems"})
+{
+    api.SlipFault = field;
+    Check(!await splitClient.ConfirmVoucherAsync(record, ct), "mismatched platform " + field);
+}
+api.SlipFault = "";
+api.Deal = "D1";
+Check((bool?)(await Regional(method, one))["reconcile"] == true, "card receipt rejected for voucher");
+api.Deal = "TESTA";
+terminalApi.Fault = "cancelOnly";
+Check(!(await terminal.CheckAsync(ct)).Ok && await terminal.CanCancelAsync(record["voucher"]!.AsObject(), ct), "separate cancellation readiness");
+terminalApi.Fault = "";
 Check((await terminal.CancelAsync(record, ct)).Cancelled, "voucher cancellation");
 pc.Card.ZeroPay.Enabled = true;
 pc.Card.ZeroPay.Key = pc.Card.SeoulPay.Key;
 pc.Card.ZeroPay.Merchant = pc.Card.SeoulPay.Merchant;
 var zero = new VoucherTerminal(pc, "zeroPay", voucherHttp);
 await Reject(() => zero.CancelAsync(record, ct));
+api.Deal = "TESTB";
 var zeroRoute = PaymentRoute.Choose(pc, "zeroPay", 0) with { Voucher = zero };
 Check((bool?)(await Regional(zeroRoute, one))["printed"] == true && (string?)record["voucher"]?["provider"] == "zeroPay" &&
     (await zero.CancelAsync(record, ct)).Cancelled, "separate ZeroPay approval and cancellation");
 await Reject(() => terminal.CancelAsync(record, ct));
+api.Deal = "TESTA";
 await Regional(method, one);
+terminalApi.Fault = "wrongDate";
+Check((await terminal.CancelAsync(record, ct)).Uncertain, "wrong original approval date");
 terminalApi.Fault = "amount";
 Check((await terminal.CancelAsync(record, ct)).Uncertain, "wrong cancel reply");
 terminalApi.Fault = "finalize";
@@ -390,6 +419,16 @@ try
     store.SaveLocal(update);
     Check(new ConfigStore(new KioskSettings()).Current.Card is { CultureTerminalId: "", ClearCultureTerminalId: false }, "explicit erase");
     var ledger = new PaymentStore();
+    var savedVoucher = ledger.Add("A1", 12000, "lesson", "voucher", metadata: record);
+    string voucherId = (string)savedVoucher["id"]!;
+    var snapshot = ledger.Get(voucherId)!;
+    Check((bool?)ledger.List()[0]?["canVerifyVoucher"] == true, "recovery available only for unverified payment");
+    Check(ledger.ConfirmVoucher(voucherId, snapshot) && (bool?)new PaymentStore().Get(voucherId)!["platformSaved"] == true, "verified recovery survives restart");
+    Check(ledger.List()[0]?["canVerifyVoucher"] == null, "no recheck after successful verification");
+    Check(!ledger.ConfirmVoucher(voucherId, snapshot), "cannot reapply recovery");
+    ledger.Set(voucherId, new JsonObject { ["platformSaved"] = false });
+    Check(ledger.BeginCancellation(voucherId) && !ledger.ConfirmVoucher(voucherId, snapshot), "cancellation wins over concurrent recovery");
+    Check(!ledger.List().ToJsonString().Contains("PRIVATE"), "voucher reference not sent to webview");
     var row = ledger.Add("TEST", 11000, "lesson", "card");
     string id = (string)row["id"]!;
     ledger.Set(id, new JsonObject { ["nice"] = new JsonObject { ["terminal"] = "TESTTEST01" },
@@ -414,6 +453,8 @@ sealed class Handler : HttpMessageHandler
     public List<string> Approvals = [];
     public string Special = "";
     public int Deduction;
+    public string Deal = "TESTA";
+    public string SlipFault = "";
     public int From = 20, To = 25, Holiday;
     public string Time = "", Fault = "";
     public List<string> Calls = [];
@@ -447,6 +488,16 @@ sealed class Handler : HttpMessageHandler
         object payload = op == Fault ? new { } : op == "p"
             ? new { Result = result, ResultData = new[] { new { Token = "test", Center_ID = Fault == "wrongCenter" ? "X" : "C" } } }
             : new { Result = result, ResultData1 = row == null ? Array.Empty<object>() : new[] { row } };
+        if (op == "CF_Receipt_Print" && Fault == "voucher")
+        {
+            var line = new JsonObject { ["trs_no"] = "202610200001", ["member_code"] = "M", ["receive_amount"] = "12000", ["vat_amount"] = "1091" };
+            var slip = new JsonObject { ["deal_type"] = Deal, ["approval_no"] = "A1", ["approval_amount"] = "12000",
+                ["approval_date"] = "261020", ["approval_time"] = "105556" };
+            if (line.ContainsKey(SlipFault)) line[SlipFault] = "0";
+            if (slip.ContainsKey(SlipFault)) slip[SlipFault] = "0";
+            payload = new { Result = result, ResultData1 = SlipFault == "noitems" ? Array.Empty<JsonObject>() : [line],
+                ResultData3 = SlipFault == "missing" ? Array.Empty<JsonObject>() : SlipFault == "twice" ? [slip,slip] : new[] { slip } };
+        }
         return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK) { Content = JsonContent.Create(payload, options: new JsonSerializerOptions()) });
     }
 }
@@ -503,12 +554,18 @@ sealed class VoucherHandler(string key) : HttpMessageHandler
             body.Contains(key) || body.Contains("member")) throw new Exception("invalid request");
         if (Fault == "timeout") throw new TaskCanceledException();
         var j = JsonNode.Parse(body)!.AsObject();
+        if (action is "finalize" or "cancel" && (string?)j["approvedAt"] != "20261020105556") throw new Exception("missing original approval time");
         j["status"] = action switch { "health" => "ready", "approve" => "approved", "finalize" => "posted", _ => "cancelled" };
-        j["scanner"] = true; j["platform"] = true; j["cancel"] = true;
+        j["dealType"] = (string?)j["provider"] == "seoulPay" ? "TESTA" : "TESTB";
+        if (Fault == "deal") j["dealType"] = "D1";
+        if (Fault == "cancelOnly") j["status"] = "cancelOnly";
+        j["scanner"] = Fault != "cancelOnly"; j["platform"] = true; j["cancel"] = true;
         j["approvalNo"] = "A1"; j["transactionId"] = "PRIVATE";
         j["approvedAt"] = "20261020105556";
         if (Fault is "provider" or "method" or "nonce" or "merchant") j[Fault] = "unexpected";
         if (Fault is "amount" or "vat") j[Fault] = 42;
+        if (Fault == "numeric") j["approvalNo"] = 1234;
+        if (Fault == "wrongDate") j["approvedAt"] = "20261020105557";
         if (Fault == "tx") j.Remove("transactionId");
         if (Fault == "missing") j.Remove("approvalNo");
         if (Fault == "declined" || Fault == action) j["status"] = "declined";

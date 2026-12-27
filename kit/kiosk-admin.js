@@ -94,6 +94,8 @@
         return [
           { key: prefix+'enabled', label, type: 'toggle', help: '모바일 상품권 · 스캐너와 수납 에이전트 연결을 확인한 뒤 표시합니다.' },
           { key: prefix+'merchant', label: label+' 가맹점 ID', type: 'text', digits: 40, kbd: 'en', showIf },
+          { key: prefix+'dealType', label: label+' 수납 구분', type: 'text', digits: 12, kbd: 'en', showIf,
+            help: '짐어스 전표의 승인 구분을 입력하세요. 비워 두면 방문객에게 이 수단이 표시되지 않습니다.' },
           { key: prefix+'port', label: label+' 에이전트 포트', type: 'number', digits: 5, showIf, help: '이 PC의 127.0.0.1로만 연결합니다.' },
           { key: prefix+'key', label: label+' 연결 키', type: 'secret', digits: 64, showIf,
             help: s => (s.card[id].paired ? '등록됨. ' : '') + '에이전트와 공유하는 64자리 16진수 키입니다. 가맹점이나 포트 변경 시 다시 등록하세요.' },
@@ -141,9 +143,11 @@
     for (const [id, label] of providers) {
       const p = s.card[id];
       if (p.enabled && !/^[A-Za-z0-9_-]{1,40}$/.test(p.merchant)) return ['regional', label + ' 가맹점 ID를 확인해 주세요.'];
+      if (p.dealType && (!/^[A-Z0-9]{1,12}$/.test(p.dealType) || ['D1','SC','ZC','CC','KC'].includes(p.dealType))) return ['regional', label + ' 수납 구분을 확인해 주세요.'];
       if (p.key && (!/^[0-9a-fA-F]{64}$/.test(p.key) || /^0+$/.test(p.key))) return ['regional', label + ' 연결 키는 64자리 16진수입니다.'];
       if (!Number.isInteger(p.port) || p.port < 1024 || p.port > 65535) return ['regional', label + ' 포트는 1024부터 65535까지 입력해 주세요.'];
     }
+    if (s.card.seoulPay.dealType && s.card.seoulPay.dealType === s.card.zeroPay.dealType) return ['regional', '서울Pay+와 제로페이의 수납 구분을 구별할 수 없습니다.'];
     if (s.card.clearLocalTerminalId) s.card.localTerminalId = '';
     if (s.card.localTerminalId && (!/^[a-zA-Z0-9]{10}$/.test(s.card.localTerminalId) || s.card.localTerminalId === '0000000000')) return ['regional', '지역화폐 단말기 번호는 영문·숫자 10자리로 입력해 주세요.'];
     if (s.card.clearCultureTerminalId) s.card.cultureTerminalId = '';
@@ -709,8 +713,16 @@
       // 회원관리 시스템 반영 상태 (결제 취소 뒤)
       const SYNC = { done: ['회원 시스템 반영됨', 'done'], failed: ['회원 시스템 반영 실패', 'rejected'], off: ['회원 시스템 연동 안 함', 'received'], pending: ['회원 시스템 알리는 중', 'processing'],
         manual: ['통합플랫폼 취소 필요', 'rejected'] };
+      const verifyVoucher = async (p) => {
+        try {
+          const r = await kiosk.busy(KK.native.call('payment.verifyVoucher', { id: p.id }, 60000), '통합플랫폼 전표를 대조하는 중');
+          kiosk.toast(r.message);
+        } catch (e) { kiosk.toast(e.message || '수납을 확인하지 못했습니다. 재결제하지 말고 짐어스 내역을 확인하세요.'); }
+        payments = null; render();
+      };
       const cancel = async (p) => {
-        const ok = await kiosk.confirm({ title: `${won(p.amount)} 결제를 취소할까요?`, message: `${p.item} · 승인번호 ${p.approvalNo}. 결제기에서 카드를 넣으라고 나오면 결제한 카드를 넣어 주세요. `
+        const ok = await kiosk.confirm({ title: `${won(p.amount)} 결제를 취소할까요?`, message: `${p.item} · 승인번호 ${p.approvalNo}. `
+          + (providers.some(([id]) => id === p.paymentMethod) ? '원승인 상품권의 결제를 취소합니다. ' : '결제기에서 카드를 넣으라고 나오면 결제한 카드를 넣어 주세요. ')
           + (p.split ? '선택한 승인 한 건만 취소합니다. 같은 거래번호의 다른 승인도 확인하세요. ' : '') + (p.platform ? `결제 승인만 취소돼요. 통합플랫폼 수강 등록(거래번호 ${p.receiptNo || '-'})은 짐어스 관리 프로그램에서 따로 취소해 주세요.` : '취소하면 회원관리 시스템에도 알려요.'), okLabel: '결제 취소', cancelLabel: '닫기' });
         if (!ok) return;
         try { const r = await kiosk.busy(store.cancelPayment(p.id), '결제를 취소하는 중'); kiosk.toast((r && r.message) || '결제를 취소했어요.'); }
@@ -737,13 +749,14 @@
             h('span', null, h('span', { class: 'kka-pill kka-pill--' + st[1] }, st[0]),
               p.status === 'cancelled' && SYNC[p.memberSync] ? h('span', { class: 'kka-pill kka-pill--' + SYNC[p.memberSync][1] }, SYNC[p.memberSync][0]) : null),
             h('p', null, [fmtTime(p.approvedAt), p.memberName, p.method, p.installment > 1 ? `할부 ${p.installment}개월` : null, `승인번호 ${p.approvalNo}`,
-              p.receiptNo ? `${p.platform ? '거래번호' : '접수번호'} ${p.receiptNo}` : null, p.platform && p.platformSaved === false ? '통합플랫폼 저장 안 됨 — 안내데스크 확인' : null,
+              p.receiptNo ? `${p.platform ? '거래번호' : '접수번호'} ${p.receiptNo}` : null, p.platform && p.platformSaved === false ? '통합플랫폼 수납 미확인 · 재결제 금지' : null,
               p.cancelledAt ? `취소 ${fmtTime(p.cancelledAt)}` : null, p.memberSyncMessage && (p.memberSync === 'failed' || p.memberSync === 'manual') ? p.memberSyncMessage : null].filter(Boolean).join(' · ')),
             h('div', { class: 'kka-actions', style: 'grid-column: 1 / -1' },
+              p.canVerifyVoucher && KK.native?.available ? h('button', { class: 'kk-btn kk-btn--secondary', onclick: () => verifyVoucher(p) }, icon('refresh'), '수납 전표 재조회') : null,
               p.receipt && (KK.native && KK.native.available) ? h('button', { class: 'kk-btn kk-btn--secondary', onclick: () => reprint(p) }, icon('printer'), '영수증 다시 출력') : null,
               p.status === 'approved' && !p.cancelPending ? h('button', { class: 'kk-btn kk-btn--danger', onclick: () => cancel(p) }, '결제 취소')
                 : p.memberSync === 'failed' ? h('button', { class: 'kk-btn kk-btn--secondary', onclick: () => resync(p) }, '회원관리 시스템에 다시 알리기') : null));
-        }) : h('div', { class: 'kka-empty' }, '아직 이 키오스크에서 받은 카드 결제가 없어요.'));
+        }) : h('div', { class: 'kka-empty' }, '아직 이 키오스크에서 받은 결제가 없어요.'));
     }
 
     /* 영수증 미리보기: 지금 입력한 프린터 설정(용지 폭·사업장 정보·아래 문구)으로 점검용 출력물을 그림 (윈도우 앱) */

@@ -52,6 +52,9 @@ public sealed class PaymentStore
         lock (gate) return new JsonArray(items.Where(Live).Take(100).Select(i =>
         {
             var copy = i.DeepClone().AsObject();
+            if (i["voucher"] is JsonObject && (string?)i["status"] == "approved" &&
+                (bool?)i["platformSaved"] == false && (bool?)i["cancelPending"] != true && VoucherProof.FromRecord(i).Valid)
+                copy["canVerifyVoucher"] = true;
             copy.Remove("nice"); copy.Remove("voucher");
             if (copy["receipt"]?["card"] is JsonObject card) card.Remove("terminalId");
             if (copy["receipt"]?["cards"] is JsonArray cards)
@@ -93,6 +96,23 @@ public sealed class PaymentStore
     public void SetMemberSync(string id, string status, string? message)
     {
         lock (gate) { var it = items.FirstOrDefault(i => (string?)i["id"] == id); if (it == null) return; it["memberSync"] = status; it["memberSyncMessage"] = message; it["memberSyncAt"] = DateTimeOffset.Now.ToString("o"); it["synced"] = false; Save(); }
+    }
+
+    public bool ConfirmVoucher(string id, JsonObject snapshot)
+    {
+        lock (gate)
+        {
+            var p = items.FirstOrDefault(i => Live(i) && (string?)i["id"] == id);
+            if (p == null || (string?)p["status"] != "approved" || (bool?)p["cancelPending"] == true ||
+                (bool?)p["platformSaved"] != false || p["voucher"] is not JsonObject ||
+                VoucherProof.FromRecord(p) != VoucherProof.FromRecord(snapshot) ||
+                !JsonNode.DeepEquals(p["voucher"], snapshot["voucher"])) return false;
+            p["platformSaved"] = true;
+            p["synced"] = false;
+            if (Save()) return true;
+            p["platformSaved"] = false;
+            return false;
+        }
     }
 
     public bool BeginCancellation(string id)

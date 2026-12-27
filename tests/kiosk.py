@@ -136,6 +136,7 @@ with sync_playwright() as p:
  assert set(page.locator('.kk-tile').evaluate_all("els=>els.map(e=>e.dataset.service)")) == {'facility','refund','mcard','parking','comma'}
  print('Automatic five/six menu layout, date banner, offline and closed hours OK')
  page.evaluate("""() => KioskKit.admin.page(kiosk,{
+    payments:async()=>window.verified ? [] : [{id:'QA',status:'approved',amount:12000,platform:true,paymentMethod:'seoulPay',platformSaved:false,canVerifyVoucher:true}],
     getSettings:async()=>({card:{mode:'niceDll',van:'NICE'}}),
     saveSettings:async s=>{
       window.savedCard=structuredClone(s.card);
@@ -152,15 +153,27 @@ with sync_playwright() as p:
  for name in ['서울Pay+','제로페이']:
   page.get_by_role('switch',name=name,exact=True).tap()
  for name in ['seoulPay','zeroPay']:
+  input_admin(name+'-dealType','TESTA' if name=='seoulPay' else 'TESTB')
   input_admin(name+'-merchant','test-point-'+name)
   input_admin(name+'-key','a'*64)
  page.locator('.kka-foot').get_by_text('저장',exact=True).tap()
  expect(page.locator('#kka-card-zeroPay-key')).to_have_value('',timeout=3000)
- assert page.evaluate("savedCard.cultureTerminalId==='TESTTEST02' && savedCard.localTerminalId==='TESTTEST03' && savedCard.zeroPay.key.length===64 && savedCard.localCard && savedCard.seoulPay.enabled")
+ assert page.evaluate("savedCard.cultureTerminalId==='TESTTEST02' && savedCard.localTerminalId==='TESTTEST03' && savedCard.zeroPay.key.length===64 && savedCard.localCard && savedCard.seoulPay.enabled && savedCard.seoulPay.dealType==='TESTA' && savedCard.zeroPay.dealType==='TESTB'")
  page.locator('.kka-nav').get_by_text('카드 결제기',exact=True).tap()
  expect(page.locator('#kka-card-cultureTerminalId')).to_have_value('')
  expect(page.get_by_role('switch',name='기기 등록 번호 삭제')).to_be_visible()
- print('Authenticated settings page, masked TID and voucher pairing controls OK')
+ page.evaluate("""() => {
+   window.oldNative = KioskKit.native;
+   KioskKit.native = {available:true,call:async (op,data)=> {
+     window.verified=[op,data]; return {message:'수납 내역 일치'};
+   }};
+ }""")
+ page.locator('.kka-nav').get_by_text('결제 내역',exact=True).tap()
+ page.get_by_text('수납 전표 재조회',exact=True).tap(timeout=4000)
+ expect(page.get_by_text('수납 전표 재조회',exact=True)).to_have_count(0)
+ assert page.evaluate("window.verified")==['payment.verifyVoucher',{'id':'QA'}]
+ page.evaluate('() => { KioskKit.native=window.oldNative; }')
+ print('Authenticated settings, TID masking, voucher pairing and receipt recheck OK')
  start('all')
  snap('floor')
  expect(page.locator('.fg-3d')).to_have_count(1)
