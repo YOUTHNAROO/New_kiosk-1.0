@@ -425,11 +425,52 @@
   padding: 0 20px;
 }
 .fg-rooms {
-  grid-template-columns: repeat(3, minmax(0, 1fr));
+  grid-template-columns: minmax(0, 1fr);
   grid-auto-rows: var(--fg-item);
   gap: 10px 12px;
   touch-action: pan-y;
 }
+.fg[data-view='rooms'] .fg-rooms {
+  grid-template-rows: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+}
+.fg .fg-pager .fg-size {
+  margin-left: 18px;
+  height: 70px;
+  padding: 0 22px;
+  font-size: 27px;
+  color: var(--fg-blue);
+  background: var(--fg-light);
+  border: 2px solid var(--fg-border);
+}
+.fg .fg-size .fg-icon { width: 29px; height: 29px; }
+.fg[data-expanded='true'] .fg-board { display: none; }
+.fg[data-expanded='true'] .fg-tray {
+  flex: 1;
+  min-height: 0;
+  grid-template-rows: var(--fg-tab) var(--fg-entry) var(--fg-quick) var(--fg-control) minmax(0,1fr);
+}
+.fg[data-expanded='true'] .fg-rooms { grid-template-rows: repeat(8, minmax(0, 1fr)); }
+.fg[data-view='rooms'] .fg-rooms button {
+  padding: 8px 23px 8px 26px;
+  gap: 22px;
+  text-align: left;
+  font-size: 35px;
+}
+.fg[data-view='rooms'] .fg-dot { height: 48px; }
+.fg[data-view='rooms'] .fg-rooms button span { flex: 1; }
+.fg[data-view='rooms'] .fg-room-photo {
+  width: 218px;
+  height: 100%;
+  max-height: 122px;
+  flex: none;
+  object-fit: cover;
+  border-radius: 12px;
+  pointer-events: none;
+}
+.fg[data-view='rooms'] .fg-rooms .fg-icon { margin-left: 0; }
+.kk[data-text='large'] .fg[data-view='rooms'] .fg-rooms button span { font-size: 40px; }
+.fg-map .fg-room.fg-restricted { pointer-events: none; cursor: default; }
 .fg-rooms button,
 .fg-hits button {
   border: 2px solid var(--fg-border);

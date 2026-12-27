@@ -452,8 +452,11 @@
     if (native.available) {
       native.call('app.log', { level: 'info', message: '화면 준비됨', data: { services: cfg.services.length } }).catch(() => {});
       // 서버에서 받은 광고 (없으면 화면에 들어 있는 기본 배너)
+      let photoUpdate = false;
+      native.call('roomPhotos.get').then((photos) => { if (!photoUpdate) KK.roomPhotos = photos || {}; }).catch(() => {});
       native.call('ads.get').then((ads) => { if (ads && ads.length) kiosk.setAds(ads); }).catch(() => {});
       native.on((event, data) => {
+        if (event === 'roomPhotos.changed') { photoUpdate = true; KK.roomPhotos = data || {}; }
         if (event === 'ads.changed' && Array.isArray(data)) kiosk.setAds(data.length ? data : cfg.ads);
         if (event === 'payment.progress' && data) {
           const panel = kiosk.layer.querySelector('.kk-loading');

@@ -24,4 +24,8 @@
     <EmbeddedResource Include="../../windows/Signature/*" LogicalName="Signature.%(Filename)%(Extension)" />
     <Compile Include="../../windows/SignatureProfile.cs" Link="SignatureProfile.cs" />
   </ItemGroup>
+  <ItemGroup>
+    <Compile Include="../../shared/RoomPhotos.cs" Link="RoomPhotos.cs" />
+    <Compile Include="../../windows/RoomPhotoCache.cs" Link="RoomPhotoCache.cs" />
+  </ItemGroup>
 </Project>

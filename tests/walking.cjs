@@ -21,6 +21,11 @@ for (const [floor, x, y] of origins) {
   const here = { floor, point: [x, y] };
   for (const to of floors)
     for (const r of to.rooms) {
+      if (r.restricted) {
+        assert.equal(r.name, 'EPS');
+        assert.equal(NarooWalk.route(floors, here, to, r).legs.length, 0);
+        continue;
+      }
       if (r.exitIndex >= 0) continue;
       for (const kind of ['lift', 'stairs']) {
         const j = NarooWalk.route(floors, here, to, r, kind);
@@ -53,7 +58,7 @@ for (const [floor, x, y] of origins) {
       }
     }
 }
-assert.equal(checked, 1512);
+assert.equal(checked, 1458);
 const ground = floors[2],
   upper = floors[3];
 const here = map.defaults();
@@ -74,5 +79,5 @@ assert.equal(NarooWalk.route(floors, here, upper, room(upper, '비상구 3')).le
 assert.equal(JSON.stringify(here), initial);
 console.log(
   checked +
-    ' ordinary routes checked for 9 installations / 84 destinations / lift and stairs, including partial approaches',
+    ' ordinary routes checked for 9 installations / 81 destinations / lift and stairs, including partial approaches',
 );

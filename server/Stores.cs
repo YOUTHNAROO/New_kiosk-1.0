@@ -4,6 +4,7 @@ namespace MapoKiosk.Server;
 public sealed class Stores
 {
     public JsonStore<KiosksData> Kiosks { get; }
+    public RoomPhotos RoomPhotos { get; }
     public JsonStore<AdsData> Ads { get; }
     public JsonStore<RefundsData> Refunds { get; }
     public JsonStore<StaffCallsData> StaffCalls { get; }
@@ -23,6 +24,7 @@ public sealed class Stores
 
         Kiosks = new(F("kiosks.json"), log);
         Ads = new(adsPath, log);
+        RoomPhotos = new(paths, log);
         Refunds = new(F("refunds.json"), log);
         StaffCalls = new(F("staffcalls.json"), log);
         Releases = new(F("releases.json"), log);

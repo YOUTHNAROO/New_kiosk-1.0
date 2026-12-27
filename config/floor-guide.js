@@ -65,8 +65,11 @@
   };
   const priorities = [
     '청소년자유공간(콤마)',
-    '세미나실',
     '멀티미디어실',
+    '세미나실',
+    '안내데스크',
+    '나루지기실',
+    '방과후아카데미',
     '수영장',
     '수영장(유아)',
     '건강나루',
@@ -78,7 +81,7 @@
   ];
   function rooms(f) {
     const weight = (r) => (priorities.includes(r.name) ? priorities.indexOf(r.name) : r.raw.c === 'tech' ? 100 : 50);
-    return f.rooms.slice().sort((a, b) => weight(a) - weight(b));
+    return f.rooms.filter((r) => !r.restricted).sort((a, b) => weight(a) - weight(b));
   }
   function roomLabel(f, r) {
     const same = f.rooms.filter((t) => t.name === r.name);
@@ -89,7 +92,19 @@
     if (!t) return true;
     return item.words.some((s) => normalize(s).includes(t) || (/^[ㄱ-ㅎ]+$/.test(t) && initial(s).includes(t)));
   }
-  const roomColor = (r) => source.C[r.raw.c] || '#bac4db';
+  const roomColor = (r) => source.roomPaint(r.raw) || '#bac4db';
+  function roomImage(r) {
+    const photos = global.KioskKit.roomPhotos || {};
+    const src = Object.hasOwn(photos, r.photoKey) ? photos[r.photoKey] : r.photo;
+    if (!src) return null;
+    return h('img', {
+      class: 'fg-room-photo',
+      alt: r.name + ' 사진',
+      src,
+      draggable: 'false',
+      onerror: (event) => event.currentTarget.remove(),
+    });
+  }
   const floorLabel = (id) => (id[0] === 'B' ? '지하 ' + id.slice(1) + '층' : id.replace('F', '층'));
   const dot = (r) => h('i', { class: 'fg-dot', '--color': roomColor(r), 'aria-hidden': 'true' });
 
@@ -101,7 +116,7 @@
       const floors = configuredFloors(here.shared);
       const origin = floors.find((f) => f.id === here.floor);
       let floor = ctx.data.destination ? floors.find((f) => f.id === '1F') : origin;
-      let active = floor.rooms.find((r) => r.name === ctx.data.destination),
+      let active = floor.rooms.find((r) => !r.restricted && r.name === ctx.data.destination),
         mode = '',
         exit = -1,
         all = false,
@@ -115,7 +130,8 @@
       let journey = null,
         leg = null,
         timer = 0;
-      const count = 9;
+      let expanded = false, anchor = 0;
+      const pageSize = () => (filter ? 3 : expanded ? 8 : 2);
       const root = h('div', { class: 'fg' });
       const detail = h('div', { class: 'fg-detail', 'aria-live': 'polite' });
       const stage = h('div', { class: 'fg-stage' });
@@ -148,6 +164,7 @@
         zoom = false;
         all = false;
         page = 0;
+        expanded = false;
         filter = '';
       }
       function select(f) {
@@ -163,6 +180,7 @@
         draw(true);
       }
       function choose(r, f = floor, focus = false, kind = 'lift') {
+        if (r.restricted) return;
         if (r.exitIndex >= 0) return showExit(r.exitIndex, f);
         clear();
         try {
@@ -199,7 +217,7 @@
         const { to, room } = journey;
         clear();
         floor = to;
-        page = Math.max(0, Math.floor(items().indexOf(room) / count));
+        page = Math.max(0, Math.floor(items().indexOf(room) / pageSize()));
         draw(true);
       }
       function navigate() {
@@ -483,6 +501,7 @@
         ]);
       }
       function draw(resetCamera = false) {
+        root.dataset.expanded = String(expanded);
         map(resetCamera);
         if (!journey) fill(walkPanel, []);
         root.dataset.view = journey ? 'walking' : mode ? 'exit' : all ? 'stack' : filter ? 'filter' : 'rooms';
@@ -629,11 +648,20 @@
           button('다음 목록', () => go(idx + 1), { disabled: idx + 1 >= pages }, icon('next')),
         );
       function turn(p) {
-        page = Math.min(Math.max(0, p), Math.max(0, Math.ceil(items().length / count) - 1));
+        page = Math.min(Math.max(0, p), Math.max(0, Math.ceil(items().length / pageSize()) - 1));
         directory();
+      }
+      function toggleDirectory() {
+        if (!expanded) anchor = page * 2;
+        else if (Math.floor(anchor / 8) !== page) anchor = page * 8;
+        expanded = !expanded;
+        page = Math.floor(anchor / pageSize());
+        draw();
+        pager.querySelector('.fg-size')?.focus({ preventScroll: true });
       }
       function directory() {
         const found = items(),
+          count = pageSize(),
           pages = Math.ceil(found.length / count);
         fill(pager, [
           h('strong', null, floor.id + ' ' + (filter || '공간 목록')),
@@ -651,6 +679,11 @@
                 icon('close'),
               )
             : null,
+          !filter && found.length > 2
+            ? button(expanded ? '지도 보기' : '목록 펼치기', toggleDirectory,
+                { class: 'fg-size', 'aria-expanded': String(expanded) },
+                icon(expanded ? 'target' : 'expand'), expanded ? '지도 보기' : '목록 펼치기')
+            : null,
           pages > 1 ? pageButtons(page, pages, turn) : null,
         ]);
         fill(
@@ -664,7 +697,8 @@
                 { 'aria-pressed': String(r === active) },
                 filter && !unavailable ? h('b', null, i + 1) : dot(r),
                 h('span', null, roomLabel(floor, r)),
-                filter ? icon('next') : null,
+                !filter ? roomImage(r) : null,
+                icon('next'),
               ),
             ),
         );

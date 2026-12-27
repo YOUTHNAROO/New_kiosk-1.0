@@ -24,6 +24,7 @@ with sync_playwright() as p:
  a=c.request
  assert a.get('/api/releases').status==401
  assert a.get('/api/exit-plan').status==401
+ assert a.get('/api/room-photos').status==401
  assert a.post('/api/kiosk/heartbeat',data={'kioskId':'QA'}).status==401
  response=a.post('/api/auth/login',data={'password':pw})
  if not response.ok:
@@ -121,6 +122,65 @@ with sync_playwright() as p:
   page.locator('article[data-id="QA-1"]').get_by_text(notice,exact=True).wait_for(timeout=6000)
  print('Operator console NICE VCAT signature preview, selection, isolation, report and validation OK')
  print('Operator console period limitation and restore to platform default OK')
+ # Shared room photos are isolated from exits, ads, and terminal settings.
+ photos='/api/room-photos'
+ device='/api/kiosk/room-photos'
+ assert a.get(device).status==401
+ hdr={'X-Device-Key':key}
+ assert a.get(device,headers=hdr).json()=={'version':'0','photos':{}}
+ page.goto('/#/photos',wait_until='domcontentloaded')
+ scope=page.get_by_label('사진 관리 층',exact=True)
+ scope.wait_for()
+ assert page.locator('.photo-row').count()==27
+ assert page.locator('.photo-row img').count()==5
+ page.get_by_label('사진 표시 상태').select_option('shown')
+ page.locator('.photo-row img').first.wait_for()
+ page.evaluate("()=>Promise.all([...document.querySelectorAll('.photo-row img')].map(i=>i.decode()))")
+ for close in page.locator('.toast-x').all(): close.click()
+ snap('photo-admin')
+ page.get_by_label('사진 표시 상태').select_option('')
+ scope.select_option('')
+ assert page.locator('.photo-row').count()==82
+ assert page.locator('.photo-row img').count()==18
+ assert page.locator('.photo-row').filter(has_text='EPS').count()==0
+ page.set_viewport_size({'width':390,'height':844})
+ assert page.evaluate("document.documentElement.scrollWidth<=innerWidth")
+ page.set_viewport_size({'width':1536,'height':1050})
+ scope.select_option('1F')
+ for rid in ['v2-2F-5','v2-3F-6','v2-B1-5','v2-1F-50','v2-1F-04','v3-1F-4']:
+  assert a.put(photos+'/'+rid,data={'version':'0','action':'hide'}).status==400
+ rid='v2-1F-4'
+ for bad in ['broken','QUJD','/9j/2Q==']:
+  assert a.put(photos+'/'+rid,data={'version':'0','action':'upload','image':bad}).status==400
+ # Tests use the logo as a temporary upload in a disposable server, never in the release.
+ row=page.get_by_role('article',name='1F 세미나실',exact=True)
+ row.get_by_text('사진 등록',exact=True).click()
+ page.get_by_label('사진 파일').set_input_files('assets/mapo-logo.png')
+ page.get_by_alt_text('새 사진 미리보기').wait_for()
+ page.get_by_role('button',name='사진 저장').click()
+ row.get_by_text('직접 등록',exact=True).wait_for(timeout=5000)
+ saved=a.get(device,headers=hdr).json()
+ assert len(saved['photos'])==1
+ assert saved['version']==heartbeat()['roomPhotoVersion']==heartbeat('QA-2')['roomPhotoVersion']
+ address=device+'/'+rid+'/'+saved['photos'][rid]
+ assert a.get(address).status==401
+ raw=a.get(address,headers=hdr)
+ assert raw.headers['content-type']=='image/jpeg' and hashlib.sha256(raw.body()).hexdigest().upper()==saved['photos'][rid]
+ assert a.put(photos+'/'+rid,data={'version':'0','action':'reset'}).status==409
+ row.get_by_text('사진 삭제',exact=True).click()
+ page.locator('dialog').get_by_text('사진 삭제',exact=True).click()
+ row.get_by_text('미등록',exact=True).wait_for()
+ assert a.get(address,headers=hdr).status==404
+ row=page.get_by_role('article',name='1F 멀티미디어실',exact=True)
+ row.get_by_text('사진 숨기기',exact=True).click()
+ page.locator('dialog').get_by_text('사진 숨기기',exact=True).click()
+ row.get_by_text('숨김',exact=True).wait_for()
+ assert a.get(device,headers=hdr).json()['photos']=={'v2-1F-11':''}
+ row.get_by_text('기본 사진 복원',exact=True).click()
+ page.locator('dialog').get_by_text('기본 사진 복원',exact=True).click()
+ row.get_by_text('센터 기본',exact=True).wait_for()
+ assert a.get(device,headers=hdr).json()['photos']=={}
+ print('Room photo management, authenticated sync, hide, delete and restore OK')
  page.goto('/#/map',wait_until='domcontentloaded')
  page.set_default_timeout(30000)
  page.locator('.way-plan .fg-map').wait_for()
@@ -239,7 +299,7 @@ with sync_playwright() as p:
  package=os.environ.get('KIOSK_APP_PACKAGE')
  if package:
   payload=Path(package).read_bytes()
-  res=a.post('/api/releases',multipart={'kind':'app','version':'1.5.7','file':{'name':'app.zip','mimeType':'application/zip','buffer':payload}},timeout=100000)
+  res=a.post('/api/releases',multipart={'kind':'app','version':'1.5.8','file':{'name':'app.zip','mimeType':'application/zip','buffer':payload}},timeout=100000)
   assert res.ok, res.text()[:200]
   app=res.json()
   deploy(app,['QA-2'])

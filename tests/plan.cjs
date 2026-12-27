@@ -18,6 +18,14 @@ for (const f of map.floors) {
   for (const [x, y] of f.exits)
     assert.ok(f.walls.doors.some(({ a, b }) => Math.hypot((a[0] + b[0]) / 2 - x, (a[1] + b[1]) / 2 - y) < 8));
 }
+const rooms = map.floors.flatMap(f => f.rooms);
+assert.equal(rooms.filter(r => r.photo).length, 18);
+assert.equal(rooms.filter(r => r.restricted).length, 3);
+assert.equal(new Set(rooms.map(r => r.photoKey)).size, 85);
+for (const r of rooms.filter(r => r.name === 'EPS')) {
+  assert.ok(r.restricted);
+  assert.equal(map.source.roomPaint(r.raw), '#868686');
+}
 const here = map.defaults();
 const floor = map.floors.find((f) => f.id === here.floor);
 for (let i = 0; i < 4; i++) {

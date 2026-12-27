@@ -31,6 +31,7 @@ public sealed partial class ServerClient : IDisposable
     public DateTime? LastSync { get; private set; }
     public string Status { get; private set; } = "연결 안 함";
     public string MediaHost { get; }
+    internal RoomPhotoCache RoomPhotos { get; }
 
     /// <summary>화면(JS)으로 보낼 알림: ads.changed</summary>
     public event Action<string, object?>? Push;
@@ -43,6 +44,7 @@ public sealed partial class ServerClient : IDisposable
     {
         this.cfg = cfg; this.refunds = refunds; this.guestbook = guestbook; this.devices = devices; MediaHost = mediaHost;
         Directory.CreateDirectory(AdsDir);
+        RoomPhotos = new(AdsDir, mediaHost);
         timer = new System.Threading.Timer(_ => _ = TickAsync(), null, TimeSpan.FromSeconds(3), TimeSpan.FromSeconds(30));
     }
 
@@ -171,6 +173,10 @@ public sealed partial class ServerClient : IDisposable
             await guestbook.SyncAsync(Send);
             if (Payments != null) await Payments.SyncAsync(Send, c.Kiosk.Id);
 
+            if (Screen == "home" && (string?)j["roomPhotoVersion"] is { } v && v != RoomPhotos.Version)
+                try { await SyncRoomPhotosAsync(); }
+                catch (Exception ex) { Log.Warn("[시설 안내] 사진 동기화 실패 " + ex.GetType().Name); }
+
             LastSync = DateTime.Now;
             Status = $"연결됨 ({c.Server.Url})";
             if (lastError != null) { Log.Info("관리 서버 연결 회복"); lastError = null; }
@@ -182,6 +188,21 @@ public sealed partial class ServerClient : IDisposable
             if (msg != lastError) { Log.Warn($"관리 서버 연결 실패: {msg}"); lastError = msg; } // 같은 오류는 한 번만 기록
         }
         finally { running = 0; }
+    }
+
+    async Task SyncRoomPhotosAsync()
+    {
+        const string url = "/api/kiosk/room-photos";
+        using var list = await Send(HttpMethod.Get, url, null);
+        list.EnsureSuccessStatusCode();
+        var next = await list.Content.ReadFromJsonAsync<RoomPhotoManifest>() ?? throw new InvalidDataException();
+        await RoomPhotos.UpdateAsync(next, async (id, hash) =>
+        {
+            using var response = await Send(HttpMethod.Get, $"{url}/{id}/{hash}", null);
+            response.EnsureSuccessStatusCode();
+            return await response.Content.ReadAsByteArrayAsync();
+        });
+        Push?.Invoke("roomPhotos.changed", RoomPhotos.Sources());
     }
 
     /* ---- 광고 받기: 파일을 이 PC에 내려받아 두고 화면은 로컬 파일로 보여 줌 ---- */

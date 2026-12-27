@@ -49,7 +49,7 @@ public sealed record KioskSummary(
 public sealed record CommandOut(string Id, string Type);
 
 public sealed record HeartbeatResponse(
-    DateTimeOffset ServerTime, JsonObject? Settings, List<CommandOut> Commands, string AdsVersion, List<UpdateInfo> Updates);
+    DateTimeOffset ServerTime, JsonObject? Settings, List<CommandOut> Commands, string AdsVersion, List<UpdateInfo> Updates, string? RoomPhotoVersion);
 
 // ---- 광고 (data\ads.json) --------------------------------------------------
 

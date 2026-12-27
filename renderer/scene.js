@@ -4,7 +4,7 @@ import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 
 export function create(stage, floors, actions) {
-  const { C, WT, pts, mid, inside, wallsOf } = window.NarooMap.source;
+  const { C, roomPaint, WT, pts, mid, inside, wallsOf } = window.NarooMap.source;
   const FLOORS = floors.map((f) => ({ ...f.raw, entries: f.entries })).reverse();
   const gl = document.createElement('canvas'),
     ov = document.createElement('canvas'),
@@ -286,7 +286,7 @@ export function create(stage, floors, actions) {
     const b = new Build(),
       w = wallsOf(f);
     b.prism(grow(f.slab, 16), -20, 0, C.hall, '#26345a');
-    f.rooms.forEach((r, i) => r.nowall || b.prism(r.r ? pts(r) : r.p, 0, 1 + i * 0.02, C[r.c]));
+    f.rooms.forEach((r, i) => r.nowall || b.prism(r.r ? pts(r) : r.p, 0, 1 + i * 0.02, roomPaint(r)));
     for (const s of w.seg) b.bar(s[0], s[1], s[2], s[3], WT, 0, WH, '#3d4a68', '#ffffff');
     for (const d of w.doors) {
       const L = Math.hypot(d.b[0] - d.a[0], d.b[1] - d.a[1]),
@@ -842,7 +842,7 @@ export function create(stage, floors, actions) {
     const r = [...config.floor.rooms].reverse().find((r) => inside(x, y, pts(r.raw)));
     const gate = config.leg ? -1 : config.floor.exits.findIndex(([a, b]) => Math.hypot(x - a, y - b) * cam.zoom < 24);
     if (gate >= 0) actions.exit(gate);
-    else if (r) actions.room(r);
+    else if (r && !r.restricted) actions.room(r);
   });
   function target() {
     const view = home();

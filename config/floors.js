@@ -687,6 +687,29 @@
 
   const names = { B2: '수영장', B1: '생활체육', '1F': '로비 · 콤마', '2F': '공연 · 방송', '3F': '체육관' };
   const revision = 2;
+  // 원본 도면 순서로 붙인 공간 ID. 목록 정렬이나 이름 변경과 무관하게 사진을 연결한다.
+  const photos = {
+    'v2-B2-0': 'assets/room-pool.jpg',
+    'v2-B2-1': 'assets/room-smallpool.jpg',
+    'v2-B1-0': 'assets/room-swimming.jpg',
+    'v2-B1-6': 'assets/room-health.jpg',
+    'v2-B1-7': 'assets/room-sound.jpg',
+    'v2-B1-8': 'assets/room-piano.jpg',
+    'v2-1F-5': 'assets/room-desk.jpg',
+    'v2-1F-6': 'assets/room-naroojigi.jpg',
+    'v2-1F-9': 'assets/room-comma.jpg',
+    'v2-1F-11': 'assets/room-media.jpg',
+    'v2-1F-21': 'assets/room-academy.jpg',
+    'v2-2F-7': 'assets/room-studio.jpg',
+    'v2-2F-9': 'assets/room-dressing.jpg',
+    'v2-2F-10': 'assets/room-auditorium.jpg',
+    'v2-2F-11': 'assets/room-stage.jpg',
+    'v2-2F-14': 'assets/room-counseling.jpg',
+    'v2-2F-16': 'assets/room-broadcast.jpg',
+    'v2-3F-0': 'assets/room-gym.jpg',
+  };
+  const roomPaint = (raw) => raw.n === 'EPS' ? '#868686' : C[raw.c];
+
   const floors = FLOORS.slice()
     .reverse()
     .map((raw) => {
@@ -697,13 +720,17 @@
         y = Math.min(...ys);
       const rooms = raw.rooms
         .filter((r) => r.n)
-        .map((r) => {
+        .map((r, index) => {
+          const photoKey = 'v' + revision + '-' + id + '-' + index;
           const points = pts(r),
             xs = points.map((p) => p[0]),
             ys = points.map((p) => p[1]);
           const label = r.n === 'EV' ? 'EV' : r.l?.length ? r.l.join('|') : r.n;
           return {
             raw: r,
+            restricted: r.n === 'EPS',
+            photoKey,
+            photo: photos[photoKey] || '',
             name: r.n === 'EV' ? '엘리베이터' : r.n,
             label,
             outline: points.join(' '),
@@ -745,14 +772,14 @@
       if (!out) guide.append(svg('text', { x: tx, y: ty, class: 'fg-note' }, n));
     for (const r of f.rooms) {
       const active = r === selected;
-      const g = svg('g', {
+      const g = svg('g', r.restricted ? { class:'fg-room fg-restricted', 'aria-label':'EPS 설비실' } : {
         role: 'button',
         tabindex: 0,
         'aria-label': r.name,
         'aria-pressed': active,
         class: 'fg-room',
       });
-      g.style.setProperty('--floor-color', C[r.raw.c]);
+      g.style.setProperty('--floor-color', roomPaint(r.raw));
       const [mx, my] = center(r);
       g.append(svg('polygon', { points: r.outline, class: 'fg-shape' }));
       if (r.name === '수영장') {
@@ -793,6 +820,10 @@
           ),
         ),
       );
+      if (r.restricted) {
+        guide.append(g);
+        continue;
+      }
       g.addEventListener('click', () => choose(r));
       g.addEventListener('keydown', (e) => {
         if (e.key === 'Enter' || e.key === ' ') {
@@ -1244,6 +1275,6 @@
     confirmed,
     validPoint,
     badge,
-    source: { C, WT, mid, pts, inside, wallsOf },
+    source: { C, WT, mid, pts, inside, wallsOf, roomPaint },
   };
 })(window);

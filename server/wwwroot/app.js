@@ -42,6 +42,7 @@ function add(el, kids) {
 
 const ICONS = {
   kiosk: '<rect x="5" y="2.5" width="14" height="19" rx="2.5"/><path d="M8.5 6.5h7v6h-7z"/><path d="M10 17.5h4"/>',
+  camera: '<path d="M9 5l1-2h4l1 2h4a3 3 0 0 1 3 3v9a3 3 0 0 1-3 3H5a3 3 0 0 1-3-3V8a3 3 0 0 1 3-3z"/><circle cx="12" cy="12" r="4"/>',
   ads: '<rect x="3" y="5" width="18" height="14" rx="2"/><circle cx="8.5" cy="10" r="1.6"/><path d="m21 15.5-5-5L6 19"/>',
   update: '<path d="M12 3.5v11"/><path d="m7.5 10 4.5 4.5 4.5-4.5"/><path d="M4 16.5V19a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-2.5"/>',
   refund: '<path d="M6 3h12v18l-3-2-3 2-3-2-3 2z"/><path d="M9 8h6M9 12h6M9 16h3"/>',
@@ -608,6 +609,7 @@ const ROUTES = {
   kiosks: { title: '키오스크', icon: 'kiosk', render: pageKiosks },
   ads: { title: '광고', icon: 'ads', render: pageAds },
   map: { title: '배치도 관리', icon: 'kiosk', render: pageWayfinding },
+  photos: { title: '공간 사진', icon: 'camera', render: pageRoomPhotos },
   updates: { title: '온라인 업데이트', icon: 'update', render: pageUpdates },
   payments: { title: '결제 현황', icon: 'pay', render: pagePayments },
   refunds: { title: '환불 신청', icon: 'refund', render: pageRefunds },
@@ -2160,8 +2162,136 @@ function uploadAd(onDone) {
 }
 
 /* ==========================================================================
-   업데이트
+   공간 사진
    ========================================================================== */
+async function roomThumbnail(file) {
+  if (!file || !['image/jpeg','image/png','image/webp'].includes(file.type) || file.size > 12 * 1024 * 1024)
+    throw new Error('12MB 이하의 JPG, PNG 또는 WebP 사진을 선택하세요.');
+  const src = URL.createObjectURL(file);
+  try {
+    const img = new Image();
+    img.src = src;
+    try { await img.decode(); } catch { throw new Error('사진을 열 수 없습니다. 다른 파일을 선택하세요.'); }
+    const canvas = document.createElement('canvas');
+    const scale = Math.min(1, 640 / img.naturalWidth, 640 / img.naturalHeight);
+    canvas.width = Math.max(1, Math.round(img.naturalWidth * scale));
+    canvas.height = Math.max(1, Math.round(img.naturalHeight * scale));
+    const ctx = canvas.getContext('2d', {alpha:false});
+    ctx.fillStyle = '#fff';
+    ctx.fillRect(0,0,canvas.width,canvas.height);
+    ctx.imageSmoothingQuality = 'high';
+    ctx.drawImage(img,0,0,canvas.width,canvas.height);
+    for (const quality of [0.87, 0.74, 0.58, 0.45]) {
+      const encoded = canvas.toDataURL('image/jpeg',quality);
+      if (encoded.startsWith('data:image/jpeg;base64,') && encoded.length < 128 * 1024) return encoded;
+    }
+    throw new Error('사진을 줄이지 못했습니다. 더 작은 사진을 선택하세요.');
+  } finally { URL.revokeObjectURL(src); }
+}
+
+async function pageRoomPhotos(main, ctx) {
+  const url = '/api/room-photos';
+  let data = await api('GET', url);
+  if (!ctx.alive()) return;
+  const floors = window.NarooMap.floors;
+  const rooms = floors.flatMap(f => f.rooms.filter(r => !r.restricted).map(r => {
+    const same = f.rooms.filter(t => t.name === r.name);
+    const label = r.name + (same.length > 1 ? ' ' + (same.indexOf(r) + 1) : '');
+    return { ...r, floor:f.id, label };
+  }));
+  const floor = select([['','전체 층'], ...floors.map(f => [f.id, f.id + ' · ' + f.name])], '1F', {'aria-label':'사진 관리 층'});
+  const search = input({type:'search', placeholder:'공간명 검색', 'aria-label':'사진 관리 공간명'});
+  const state = select([['','모든 상태'],['shown','사진 있음'],['empty','사진 없음']], '', {'aria-label':'사진 표시 상태'});
+  const total = h('span',{class:'muted',role:'status'});
+  const list = h('div',{class:'card photo-rows'});
+  const refresh = btn('새로고침',{icon:'reload',onClick:()=>ctx.refresh().catch(e=>toast(e.message,'error'))});
+  const back = btn('배치도 관리',{icon:'kiosk',onClick:()=>{location.hash='/map';}});
+  const view = h('div',{class:'page'},
+    pageHead('공간 사진','시설 안내 목록에 표시할 사진을 관리합니다. 저장한 사진은 모든 키오스크에 적용됩니다.',refresh,back),
+    h('div',{class:'photo-filters'},floor,search,state,total),list);
+  function source(room) {
+    const key = room.photoKey;
+    const hash = data.photos[key];
+    if (hash === undefined) return room.photo;
+    return hash ? url + '/' + key + '/' + hash : '';
+  }
+  function preview(label,src) {
+    return h('div',{class:'photo-view'},src
+      ? h('img',{src, alt:label+' 사진'}) : h('span',null,'사진 없음'));
+  }
+  async function save(room, action, version, image) {
+    data = await api('PUT',url + '/' + room.photoKey,{action,version,image});
+    if (!ctx.alive()) return;
+    draw();
+    toast(room.label + ' 사진 설정을 저장했습니다. 각 기기가 처음 화면에서 동기화합니다.');
+  }
+  function edit(room) {
+    const version = data.version;
+    const file = input({type:'file',accept:'image/jpeg,image/png,image/webp',required:true});
+    const shot = preview(room.label,source(room));
+    const caption = h('p',{class:'hint'},'목록에서 보이는 비율입니다. 사진 중앙에 공간이 잘 보이는 가로 사진을 권장합니다.');
+    let image, run=0;
+    file.onchange = async () => {
+      const current = ++run;
+      image = null;
+      caption.textContent = '미리보기 준비 중…';
+      try {
+        const encoded = await roomThumbnail(file.files[0]);
+        if (current !== run) return;
+        image = encoded;
+        shot.replaceChildren(h('img',{src:image,alt:'새 사진 미리보기'}));
+        caption.textContent = '사진을 저장하면 전체 키오스크에 반영됩니다.';
+      } catch(e) {
+        if (current === run) { caption.textContent=e.message; file.value=''; shot.replaceChildren(...preview(room.label,source(room)).childNodes); }
+      }
+    };
+    formDialog({title:room.floor + ' · ' + room.label,desc:'방문객 얼굴이나 개인정보가 없는 공간 사진을 선택하세요.',
+      body:[h('div',{class:'photo-sample'},h('strong',null,room.label),shot),caption,
+        field('사진 파일',file,{hint:'JPG, PNG, WebP · 12MB 이하. 축소한 사진만 서버로 전송합니다.',required:true})],
+      submitText:'사진 저장',
+      onSubmit:async()=>{
+        if (!image) throw new Error('사진 미리보기를 확인한 후 저장하세요.');
+        await save(room,'upload',version,image.split(',')[1]);
+      }});
+  }
+  async function change(room,action,label) {
+    const version = data.version;
+    const text = action === 'hide' ? '모든 기기에 이름만 표시합니다. 등록한 사진은 삭제됩니다.' :
+      room.photo ? '등록한 사진을 지우고 센터 기본 사진으로 되돌립니다.' : '등록한 사진을 삭제하고 공간명만 표시합니다.';
+    if (!await confirmDialog({title:room.floor + ' ' + room.label + ' · ' + label,message:text,confirmText:label})) return;
+    try { await save(room,action,version); } catch (e) { toast(e.message,'error'); }
+  }
+  function draw() {
+    const normalize = s => s.toLowerCase().replace(/\s/g,'');
+    const hits = rooms.filter(r => (!floor.value || r.floor === floor.value) &&
+      normalize(r.label).includes(normalize(search.value)) &&
+      (!state.value || !!source(r) === (state.value === 'shown')));
+    total.textContent = hits.length + '곳 중 ' + hits.filter(source).length + '곳에 사진 표시';
+    const rows = hits.map(r => {
+      const src = source(r);
+      const custom = Object.hasOwn(data.photos, r.photoKey);
+      const hide = !!src && r.photo;
+      const restore = custom && r.photo;
+      const reset = restore ? '기본 사진 복원' : '사진 삭제';
+      const title = src ? '사진 변경' : '사진 등록';
+      return h('article',{class:'photo-row','aria-label':r.floor+' '+r.label},
+        h('div',{class:'photo-title'}, h('span',{class:'muted'},r.floor), h('strong',null,r.label),
+          pill(src ? custom ? '직접 등록' : '센터 기본' : custom ? '숨김' : '미등록', src ? custom ? 'success' : 'primary' : 'neutral', false)),
+        preview(r.label,src),
+        h('div',{class:'photo-actions'},
+          btn(title,{icon:src?'edit':'upload',size:'sm',onClick:()=>edit(r)}),
+          hide ? btn('사진 숨기기',{size:'sm',onClick:()=>change(r,'hide','사진 숨기기')}) : null,
+          custom ? btn(reset,{size:'sm',onClick:()=>change(r,'reset',reset)}) : null));
+    });
+    list.replaceChildren(...(rows.length ? rows : [h('p',{class:'photo-empty'},'조건에 맞는 공간이 없습니다.')]));
+  }
+  ctx.refresh = async () => { data = await api('GET',url); if (ctx.alive()) draw(); };
+  floor.onchange=state.onchange=search.oninput=draw;
+  draw();
+  main.replaceChildren(view);
+}
+
+/* 배치도 관리 */
 async function pageWayfinding(main, ctx) {
   const maps = window.NarooMap;
   const [list, initial] = await Promise.all([api('GET', '/api/kiosks'), api('GET', '/api/exit-plan')]);

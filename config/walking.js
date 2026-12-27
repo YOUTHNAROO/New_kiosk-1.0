@@ -130,7 +130,6 @@
       );
       line([208.8, 760], 12);
       stop('화장실(여)', 12);
-      stop('EPS', [546, 760], '설비실 앞 복도까지 안내합니다.');
       line([482.4, 475.3], [668.2, 475.3], [1130, 475.3], 0);
       line([668.2, 475.3], 18);
       line([1130, 475.3], 15);
@@ -167,7 +166,6 @@
       stop('화장실(남)', 2);
       stop('화장실(여)', 3);
       stop('장애인 화장실(남)', 4);
-      stop('EPS', [477.2, 763], '설비실 앞 복도까지 안내합니다.');
       stop('체육관', 0);
       line(0, [763, 408], [763, 315.6], [763, 222], [763, 126], [763, 112], [1660, 112], [1660, 254.6], 6);
       line(1, [693, 508], [693, 929], [668, 929]);
@@ -191,7 +189,6 @@
       line([696.9, 362], 9);
       stop('화장실(여)', 9);
       stop('화장실(남)', 10);
-      stop('EPS', [766, 362], '설비실 앞 복도까지 안내합니다.');
       hall(
         696,
         [834, 958],
@@ -314,7 +311,7 @@
   function route(floors, here, to, room, kind = 'lift') {
     const origin = floors.find((f) => f.id === here.floor);
     const result = { to, room, kind, legs: [], tip: '연결된 통로를 찾지 못했습니다. 안내데스크에 문의하세요.' };
-    if (revision !== 2 || !origin || !to.rooms.includes(room) || !['lift', 'stairs'].includes(kind)) return result;
+    if (revision !== 2 || !origin || !to.rooms.includes(room) || room.restricted || !['lift', 'stairs'].includes(kind)) return result;
     let end = to,
       stop = layout(to).stops.get(room);
     if (

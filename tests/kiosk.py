@@ -44,6 +44,16 @@ with sync_playwright() as p:
  assert '서명' not in status.inner_text()
  signing.evaluate('()=>doneSigning()')
  expect(status).to_have_count(0)
+ # Override one packaged photo and hide another via the real JS bridge.
+ signing.evaluate("""()=>receive({data:{event:'roomPhotos.changed',data:{
+    'v2-1F-9':'assets/room-desk.jpg','v2-1F-11':''}}})""")
+ signing.locator('.kk-tile[data-service=facility]').tap()
+ thumbs=signing.locator('.fg-room-photo')
+ expect(thumbs).to_have_count(1)
+ expect(thumbs).to_have_attribute('src','assets/room-desk.jpg')
+ expect(signing.locator('.fg-rooms button')).to_have_count(2)
+ signing.locator('.fg-rooms button').first.tap()
+ expect(signing.locator('.fg-walk-head')).to_contain_text('콤마')
  signing.close()
  print('Screen, pad, unknown device and QR payment instructions OK')
  # Isolated bridge responses exercise the actual menu rendering. No test mode in the visitor app.
@@ -290,8 +300,13 @@ with sync_playwright() as p:
  tap('현재 층 안내')
  expect(page.locator('.fg-route')).to_have_count(4)
  tap('안내 닫기')
- expect(page.locator('.fg-rooms button')).to_have_count(9)
- assert page.locator('.fg-pages b').inner_text()=='1 / 3'
+ expect(page.locator('.fg-rooms button')).to_have_count(2)
+ photos=page.locator('.fg-rooms img')
+ expect(photos).to_have_count(2)
+ assert photos.evaluate_all('imgs=>imgs.every(i=>i.naturalWidth>0 && i.x>i.parentElement.querySelector("span").getBoundingClientRect().right)')
+ assert page.locator('.fg-rooms button').first.bounding_box()['width']>940
+ assert page.locator('.fg-rooms button').first.get_attribute('aria-label')=='청소년자유공간(콤마)'
+ assert page.locator('.fg-pages b').inner_text()=='1 / 14'
  def fits():
   overflow=page.evaluate('''()=>[...document.querySelectorAll('.kk-step__body,.fg-detail,.fg-title,.fg-tray,.fg-tray button,.fg-sheet,.fg-sheet button,.fg-controls,.fg-quick,.fg-pager,.fg-rooms,.fg-walk-panel,.fg-direction,.fg-itinerary,.fg-walk-head')].filter(e=>e.offsetWidth&& (e.scrollWidth>e.clientWidth+2 || e.scrollHeight>e.clientHeight+2)).map(e=>[e.className,e.textContent.slice(0,25),e.scrollWidth-e.clientWidth,e.scrollHeight-e.clientHeight])''')
   assert not overflow,overflow
@@ -303,7 +318,14 @@ with sync_playwright() as p:
   cdp.send('Input.dispatchTouchEvent',dict(type='touchMove' if i else 'touchStart',touchPoints=pts))
  cdp.send('Input.dispatchTouchEvent',dict(type='touchEnd',touchPoints=[]))
  page.wait_for_timeout(200)
- assert page.locator('.fg-pages b').inner_text()=='2 / 3'
+ assert page.locator('.fg-pages b').inner_text()=='2 / 14'
+ tap('목록 펼치기')
+ expect(page.locator('.fg-rooms button')).to_have_count(8)
+ assert page.locator('.fg-pages b').inner_text()=='1 / 4'
+ fits();snap('expanded')
+ tap('지도 보기')
+ assert page.locator('.fg-pages b').inner_text()=='2 / 14'
+ expect(page.locator('.fg-3d')).to_be_visible()
  assert not page.locator('.fg-cancel').count()
  tap('이전 목록')
  tap('화장실 바로 찾기');page.wait_for_timeout(620)
@@ -342,6 +364,9 @@ with sync_playwright() as p:
  write_keys('ㅇㅔㄹㅂㅔ')
  expect(query).to_have_value('엘베')
  expect(page.locator('.fg-hits button')).to_have_count(5)
+ query.fill('EPS')
+ expect(page.locator('.fg-empty')).to_be_visible()
+ expect(page.locator('.fg-results')).to_contain_text('0곳')
  query.fill('찾을수없는공간');tap('검색 초기화')
  expect(query).to_have_value('')
  query.fill('비상구')
@@ -356,7 +381,7 @@ with sync_playwright() as p:
  print('touch swipe, numbered amenities, initials, aliases, floor scope, exit search and recenter OK')
  # Regular directions must never use the emergency route state or the installation pin on a different floor.
  tap('내 위치')
- tap('세미나실')
+ tap('다음 목록');tap('세미나실')
  page.wait_for_timeout(860)
  expect(page.locator('.fg-walk .track')).to_have_count(1)
  assert page.locator('.fg-walk .track').evaluate('e=>e.points.length')==4
@@ -398,16 +423,21 @@ with sync_playwright() as p:
  tap('안내 닫기')
  print('same floor, animated segments, elevator, stairs, pause, replay and escape handoff OK')
  for mode in ['low','text','contrast']:page.locator('[data-pref="'+mode+'"]').tap()
+ tap('1F');tap('목록 펼치기');fits()
+ tap('다음 목록');fits()
+ tap('지도 보기')
+ assert page.locator('.fg-pages b').inner_text()=='5 / 14'
  # Exercise every room in the directory with all three preferences enabled.
  visited=0
  for fid in ['1F','B1','B2','2F','3F']:
   tap(fid)
   while True:
    fits()
+   assert 'EPS' not in page.locator('.fg-rooms').inner_text()
    visited+=page.locator('.fg-rooms button').count()
    if page.get_by_label('다음 목록',exact=True).is_disabled():break
    tap('다음 목록')
- assert visited==85,visited
+ assert visited==82,visited
  tap('전체 층');fits()
  tap('1F');tap('공간 검색');fits()
  page.get_by_label('공간명 또는 초성').fill('스튜디오')
@@ -415,7 +445,7 @@ with sync_playwright() as p:
  tap('도착 층 경로');fits()
  assert '파란' not in page.locator('.fg-direction').inner_text()
  tap('내 위치');page.wait_for_timeout(940);tap('비상구 안내');snap('low');fits()
- print('85 directory entries, combined low, large type and contrast layouts OK')
+ print('82 public directory entries, combined low, large type and contrast layouts OK')
  expect(page.locator('.fg-3d')).to_have_count(1)
  start(True)
  tap('비상구 안내')
@@ -476,5 +506,10 @@ with sync_playwright() as p:
  tap('3F');tap('체육관');tap('계단 이용');tap('도착 층 경로')
  expect(page.locator('.fg-map .fg-walk .fg-transfer-origin')).to_have_count(1)
  assert not errors,errors
+ tap('길찾기 종료');tap('3F')
+ restricted=page.locator('.fg-map .fg-restricted')
+ expect(restricted).to_have_count(1)
+ assert restricted.get_attribute('role') is None and restricted.get_attribute('tabindex') is None
+ assert restricted.evaluate("e=>getComputedStyle(e.querySelector('polygon')).fill")=='rgb(134, 134, 134)'
  print('desk and 2D fallback OK')
  b.close()

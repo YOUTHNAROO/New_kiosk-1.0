@@ -19,6 +19,7 @@ public static class KioskApi
         });
 
         g.MapPost("/heartbeat", Heartbeat);
+        RoomPhotos.Register(g, admin: false);
 
         g.MapGet("/ads", (HttpContext ctx, Stores s) =>
         {
@@ -204,7 +205,7 @@ public static class KioskApi
 
         var ads = s.Ads.Read(d => AdLogic.ForKiosk(d.Items, kioskId, now));
         var updates = s.Releases.Read(d => ReleaseLogic.UpdatesFor(d.Items, kioskId, summary.AppVersion, summary.WebVersion));
-        return Results.Json(new HeartbeatResponse(now, outSettings, commands, ads.Version, updates));
+        return Results.Json(new HeartbeatResponse(now, outSettings, commands, ads.Version, updates, s.RoomPhotos.Version));
     }
 
     static async Task<IResult> CreateStaffCall(HttpContext ctx, Stores s, EventHub hub, ILogger<Stores> log)
